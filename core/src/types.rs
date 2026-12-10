@@ -1,0 +1,231 @@
+use std::collections::BTreeMap;
+
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+
+/// Minuten seit Mitternacht oder eine Dauer in Minuten
+pub type Minute = i32;
+
+/// Wie eine Board-Spalte in die Planung eingeht.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ColumnRole {
+    First,
+    Normal,
+    Skip,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Ticket {
+    pub id: String,
+    pub title: String,
+    pub column: Option<String>,
+    /// In YouTrack als gelöst markiert (durchgestrichene ID)
+    pub resolved: bool,
+    pub priority: Option<String>,
+    pub estimate: Option<Minute>,
+    pub spent: Option<Minute>,
+    pub due: Option<NaiveDate>,
+    pub board_index: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Column {
+    pub name: String,
+    /// Steht in YouTrack für erledigte Tickets.
+    pub resolved: bool,
+}
+
+/// Wiederkehrende belegte Zeit, zum Beispiel Pause oder Daily.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FixedBlock {
+    pub id: String,
+    pub title: String,
+    /// ISO-Wochentage, 1 = Montag
+    pub days: Vec<u32>,
+    pub start: Minute,
+    pub end: Minute,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub board_url: String,
+    pub work_days: Vec<u32>,
+    pub work_start: Minute,
+    pub work_end: Minute,
+    pub fixed: Vec<FixedBlock>,
+    /// Annahme für Tickets ohne Schätzung
+    pub default_estimate: Minute,
+    /// 0 = nur von Hand
+    pub refresh_minutes: u32,
+    pub column_roles: BTreeMap<String, ColumnRole>,
+    /// Name des Schätzfelds. Leer = das Feld des Boards oder bekannte Namen.
+    pub estimate_field: String,
+    /// Welche der Farben ein Projekt trägt, zum Beispiel „APP“ die erste
+    pub hues: BTreeMap<String, u8>,
+    /// Schließen lässt Takt im Infobereich weiterlaufen, statt es zu beenden.
+    pub keep_running: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            board_url: String::new(),
+            work_days: vec![1, 2, 3, 4, 5],
+            work_start: 8 * 60,
+            work_end: 17 * 60,
+            fixed: vec![FixedBlock { id: "pause".into(), title: "Pause".into(), days: (1..=7).collect(), start: 12 * 60, end: 13 * 60 }],
+            default_estimate: 60,
+            refresh_minutes: 15,
+            column_roles: BTreeMap::new(),
+            estimate_field: String::new(),
+            hues: BTreeMap::new(),
+            keep_running: true,
+        }
+    }
+}
+
+/// So viele Farben gibt es für Projekte. Die erste ist das Blau der App.
+pub const HUES: u8 = 6;
+
+/// Das Projekt eines Tickets: „APP“ bei „APP-12“. Leer, wenn es keine Ticketnummer ist.
+pub fn project_of(ticket: &str) -> &str {
+    match ticket.rsplit_once('-') {
+        Some((project, number)) if !project.is_empty() && !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit()) => {
+            project
+        }
+        _ => "",
+    }
+}
+
+impl Settings {
+    /// Die Farbe für ein Ticket. Ohne Projekt gilt die erste.
+    pub fn hue_of(&self, ticket: &str) -> u8 {
+        self.hues.get(project_of(ticket)).copied().unwrap_or(0) % HUES
+    }
+
+    /// Gibt jedem neuen Projekt die Farbe, die unter den bekannten am seltensten vergeben ist. Einmal vergeben, bleibt sie.
+    /// `known` sind die Tickets vom Board und aus den gestoppten Zeiten. Liefert `true`, wenn etwas dazukam.
+    pub fn settle_hues<'a>(&mut self, known: impl IntoIterator<Item = &'a str>) -> bool {
+        let projects: std::collections::BTreeSet<&str> = known.into_iter().map(project_of).filter(|project| !project.is_empty()).collect();
+        let mut added = false;
+        for project in &projects {
+            if self.hues.contains_key(*project) {
+                continue;
+            }
+            let used = |hue: &u8| projects.iter().filter(|other| self.hues.get(**other) == Some(hue)).count();
+            let hue = (0..HUES).min_by_key(used).unwrap_or(0);
+            self.hues.insert((*project).to_string(), hue);
+            added = true;
+        }
+        added
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pin {
+    pub date: NaiveDate,
+    pub start: Minute,
+    /// Wann gepinnt wurde. Bei Überschneidung gewinnt der spätere Griff.
+    pub at: i64,
+}
+
+/// Selbst gesetzte Planzeit, gültig bis sich die Schätzung in YouTrack ändert
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Planned {
+    pub minutes: Minute,
+    pub estimate: Option<Minute>,
+    pub spent: Minute,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DoneMark {
+    pub date: NaiveDate,
+}
+
+/// Eigene Eingriffe in die automatische Planung. Bleiben lokal, YouTrack wird nie geändert.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Adjust {
+    /// „Als Nächstes“, zuletzt gewähltes zuerst
+    pub front: Vec<String>,
+    pub pins: BTreeMap<String, Pin>,
+    pub planned: BTreeMap<String, Planned>,
+    pub hidden: Vec<String>,
+    pub done: BTreeMap<String, DoneMark>,
+}
+
+/// Zeitblock von heute, der schon begonnen hat und nicht mehr verrutschen soll.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Lock {
+    pub id: String,
+    pub start: Minute,
+    pub end: Minute,
+    pub done: bool,
+    /// Zählt die Zeit auf den Aufwand des Tickets an?
+    pub counts: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DayState {
+    pub date: NaiveDate,
+    /// Ab dieser Minute wird frei geplant.
+    pub from: Minute,
+    pub locked: Vec<Lock>,
+    /// Erfasste Zeit je Ticket, als der Tag geplant wurde
+    pub spent: BTreeMap<String, Minute>,
+}
+
+/// Alles, woraus der Plan entsteht
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanState {
+    pub tickets: Vec<Ticket>,
+    pub settings: Settings,
+    pub adjust: Adjust,
+    pub day: DayState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moment {
+    pub date: NaiveDate,
+    pub minute: Minute,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_is_the_part_before_the_number() {
+        assert_eq!(project_of("APP-12"), "APP");
+        assert_eq!(project_of("WEB-APP-7"), "WEB-APP");
+        assert_eq!(project_of("Daily"), "");
+        assert_eq!(project_of("Jour-fixe"), "");
+        assert_eq!(project_of(""), "");
+    }
+
+    #[test]
+    fn each_project_gets_its_own_hue_and_keeps_it() {
+        let mut settings = Settings::default();
+        assert!(settings.settle_hues(["WEB-3", "APP-1", "OPS-9", "APP-2", ""]));
+        assert_eq!((settings.hue_of("APP-77"), settings.hue_of("OPS-1"), settings.hue_of("WEB-1")), (0, 1, 2));
+        // Ein neues Projekt verschiebt die anderen nicht.
+        assert!(settings.settle_hues(["APP-1", "NEU-1", "OPS-9", "WEB-3"]));
+        assert_eq!((settings.hue_of("OPS-1"), settings.hue_of("NEU-1")), (1, 3));
+        assert!(!settings.settle_hues(["APP-1", "NEU-1"]));
+    }
+
+    #[test]
+    fn hues_of_projects_no_longer_known_do_not_count() {
+        let mut settings = Settings::default();
+        settings.settle_hues(["APP-1", "OPS-1", "WEB-1"]);
+        // Nach den Beispielen kommt das echte Board: Es beginnt wieder mit der ersten Farbe.
+        settings.settle_hues(["APP-1", "OPS-1"]);
+        assert_eq!((settings.hue_of("APP-1"), settings.hue_of("OPS-1")), (0, 1));
+        // Sind alle Farben vergeben, teilen sich Projekte eine.
+        settings.settle_hues(["A-1", "B-1", "C-1", "D-1", "E-1", "F-1", "G-1"]);
+        assert_eq!(settings.hue_of("G-1"), 0);
+    }
+}

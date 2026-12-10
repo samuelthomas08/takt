@@ -1,0 +1,9 @@
+[package]
+name = "windows-link"
+version = "0.2.1"
+edition = "2021"
+description = "Ersatz für windows-link, der ohne dlltool auskommt"
+license = "MIT OR Apache-2.0"
+
+[target.'cfg(all(target_env = "gnu", target_arch = "x86_64"))'.dependencies]
+windows_x86_64_gnu = "0.53.1"

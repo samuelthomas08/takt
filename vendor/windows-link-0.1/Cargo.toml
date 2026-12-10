@@ -1,0 +1,9 @@
+[package]
+name = "windows-link"
+version = "0.1.3"
+edition = "2021"
+description = "Ersatz für windows-link 0.1, siehe ../windows-link"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+current = { package = "windows-link", path = "../windows-link" }

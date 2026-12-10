@@ -1,0 +1,445 @@
+//! Die Seite „Gemacht“ links: die laufende Uhr, was gestoppt wurde, und woran es weitergehen kann.
+
+use std::collections::HashSet;
+
+use chrono::{DateTime, Local};
+use dioxus::prelude::*;
+use takt_core::fields::ticket_role;
+use takt_core::planner::{is_closed, sort_tickets};
+use takt_core::time::{clock, duration, moment_of, relative_day, short_duration, weekday_short};
+use takt_core::track::{Total, Work, totals};
+use takt_core::types::{ColumnRole, Minute, Ticket};
+use takt_core::view::{countdown, due_label, stopwatch, tracked, week_number};
+
+use super::parts::{Button, Icon, Priority, Rolling, Variant};
+use super::side::{Folded, Restore, upper};
+use super::{SHOWN, icons};
+use crate::store::{self, CUT, LOG, NOW, Panel, Pick, Pop, PopSide, SELECTED, STATE, SYNC, Selected, Span, TIME, VIEW};
+use crate::system;
+
+pub fn Side() -> Element {
+    rsx! {
+        Clock {}
+        CutNotice {}
+        Totals {}
+        Launcher {}
+    }
+}
+
+/// Die laufende Uhr. Steht sie, zeigt die Karte, was heute zusammengekommen ist.
+fn Clock() -> Element {
+    let now = NOW();
+    let (state, log) = (STATE.read(), LOG.read());
+    let Some(running) = log.running() else {
+        return rsx! {
+            Idle {}
+        };
+    };
+    let work = running.work.clone();
+    let ticket = state.tickets.iter().find(|ticket| ticket.id == work.ticket);
+    let spent = log.spent_on(&work, system::now());
+    let estimate = ticket.and_then(|ticket| ticket.estimate).filter(|estimate| *estimate > 0);
+    let since = moment_of(running.since);
+    let started = if since.date == now.date {
+        clock(since.minute)
+    } else {
+        format!("{}, {}", relative_day(since.date, now.date), clock(since.minute))
+    };
+    let url = store::ticket_url(&work.ticket);
+    let known = ticket.is_some();
+    let id = work.ticket.clone();
+    rsx! {
+        // Als Liste mit Schlüssel, damit die Karte bei jedem Wechsel neu erscheint
+        for key in [work.label().to_string()] {
+            section {
+                key: "{key}",
+                aria_label: "Laufende Uhr",
+                class: "card-in beam relative overflow-hidden rounded-[22px] bg-linear-to-b from-accent to-accent-deep p-5 text-white",
+                class: "{super::hue(&work.ticket)}",
+                div { class: "dots absolute inset-0 opacity-25 mask-[linear-gradient(215deg,#000,transparent_52%)]", aria_hidden: "true" }
+                div { class: "relative",
+                    div { class: "flex justify-between text-sm font-medium text-white/85",
+                        span { "Läuft" }
+                        span { class: "tabular-nums", "seit {started}" }
+                    }
+                    Stopwatch { since: running.since }
+                    if let Some(estimate) = estimate {
+                        div { class: "mt-3 h-1.5 overflow-hidden rounded-full bg-white/25",
+                            div {
+                                class: "h-full rounded-full bg-white transition-[width] duration-600 ease-out",
+                                style: "width: {(f64::from(spent) / f64::from(estimate) * 100.0).min(100.0):.2}%",
+                            }
+                        }
+                    }
+                    h2 { class: "selectable mt-4 line-clamp-3 text-[17px]/[1.35] font-semibold text-balance", "{work.title}" }
+                    p { class: "mt-1 flex flex-wrap gap-x-2 text-[13px] text-white/80 tabular-nums",
+                        if id.is_empty() {
+                            span { "Ohne Ticket" }
+                        } else if let Some(url) = url.clone() {
+                            button {
+                                r#type: "button",
+                                aria_label: "{id} in YouTrack öffnen",
+                                class: "inline-flex items-center gap-0.5 rounded font-medium text-white hover:underline focus-visible:outline-white",
+                                onclick: move |_| system::open(&url),
+                                "{id}"
+                                Icon { shape: icons::ARROW_UP_RIGHT, class: "size-3.5" }
+                            }
+                        } else {
+                            span { "{id}" }
+                        }
+                        if let Some(estimate) = estimate {
+                            span { "{duration(spent)} von {duration(estimate)} gestoppt" }
+                        } else if spent > 0 && !id.is_empty() {
+                            span { "insgesamt {duration(spent)} gestoppt" }
+                        }
+                    }
+                    div { class: "mt-4 flex gap-2",
+                        Button { variant: Variant::OnAccent, class: "flex-1", onclick: move |_| store::pause(),
+                            Icon { shape: icons::PAUSE, class: "size-4 fill-current", stroke: 1.5 }
+                            "Pause"
+                        }
+                        if known {
+                            Button {
+                                variant: Variant::OnAccentGhost,
+                                onclick: {
+                                    let id = id.clone();
+                                    move |_| store::complete(&id)
+                                },
+                                Icon { shape: icons::CHECK, class: "size-4", stroke: 2.6 }
+                                "Erledigt"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Stunden und Minuten groß, die Sekunden klein dahinter. Nur dieser Teil zeichnet sich jede Sekunde neu.
+#[component]
+fn Stopwatch(since: DateTime<Local>) -> Element {
+    let (minutes, seconds) = stopwatch((TIME() - since).num_seconds());
+    rsx! {
+        div { class: "mt-1 flex items-baseline",
+            Rolling { text: minutes, class: "text-[76px] leading-none font-light tracking-[-0.05em]" }
+            span { class: "ml-1 text-[26px] font-light tracking-[-0.03em] text-white/70 tabular-nums", ":{seconds}" }
+        }
+    }
+}
+
+fn Idle() -> Element {
+    let now = NOW();
+    let log = LOG.read();
+    let (value, unit) = countdown(tracked(&log.blocks(&[now.date], now)));
+    let latest = log.latest().map(|entry| entry.work.clone());
+    rsx! {
+        section { aria_label: "Uhr", class: "rounded-[22px] border border-line bg-card p-5",
+            p { class: "text-sm font-medium text-soft", "Heute gestoppt" }
+            div { class: "mt-1 flex items-baseline gap-1.5",
+                Rolling { text: value, class: "text-[56px] leading-none font-light tracking-[-0.05em]" }
+                span { class: "text-lg text-soft", "{unit}" }
+            }
+            p { class: "mt-3 line-clamp-2 text-[15px] text-pretty",
+                if let Some(work) = &latest {
+                    "Die Uhr steht. Zuletzt: {work.title}"
+                } else {
+                    "Die Uhr steht. Such dir aus, woran du arbeitest, und sie läuft mit."
+                }
+            }
+            div { class: "mt-4 flex gap-2",
+                if latest.is_some() {
+                    Button { variant: Variant::Primary, class: "flex-1", onclick: move |_| store::resume(),
+                        Icon { shape: icons::PLAY, class: "size-4 fill-current", stroke: 1.5 }
+                        "Weitermachen"
+                    }
+                    Button { onclick: move |_| store::open_panel(Panel::Pick(Pick::Start)), "Etwas anderes" }
+                } else {
+                    Button { variant: Variant::Primary, class: "flex-1", onclick: move |_| store::open_panel(Panel::Pick(Pick::Start)),
+                        Icon { shape: icons::PLAY, class: "size-4 fill-current", stroke: 1.5 }
+                        "Uhr starten"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Hinweis, wenn die Uhr anhielt, weil Takt oder der PC aus war
+fn CutNotice() -> Element {
+    let today = NOW().date;
+    let Some(cut) = CUT() else { return rsx! {} };
+    let at = moment_of(cut.at);
+    let when = if at.date == today {
+        format!("um {}", clock(at.minute))
+    } else {
+        format!("{} um {}", relative_day(at.date, today), clock(at.minute))
+    };
+    rsx! {
+        section { class: "mt-3 rounded-2xl bg-signal-tint p-4",
+            p { class: "text-sm text-pretty", "Takt oder der PC war zwischendurch aus. Die Uhr für {cut.work.label()} endet deshalb {when}." }
+            div { class: "mt-3 flex flex-wrap gap-1",
+                Button { class: "h-8 px-3", onclick: move |_| store::mend_cut(),
+                    Icon { shape: icons::ROTATE_CCW, class: "size-4" }
+                    "Durchlaufen lassen"
+                }
+                Button { variant: Variant::Ghost, class: "h-8 px-3", onclick: move |_| store::accept_cut(), "So lassen" }
+            }
+        }
+    }
+}
+
+/// Was an den gezeigten Tagen gestoppt wurde, je Ticket zusammengezählt
+fn Totals() -> Element {
+    let now = NOW();
+    let dates = SHOWN().dates;
+    let week = VIEW().span == Span::Week;
+    let log = LOG.read();
+    let blocks = log.blocks(&dates, now);
+    let mut works = totals(&blocks);
+    if week {
+        // Die Woche liest sich wie ein Stundenzettel: das meiste zuerst.
+        works.sort_by_key(|total| std::cmp::Reverse(total.minutes));
+    }
+    let sum: Minute = works.iter().map(|total| total.minutes).sum();
+    let days_of = |work: &Work| {
+        let mut days: Vec<_> = blocks.iter().filter(|block| block.work.same(work)).map(|block| block.date).collect();
+        days.dedup();
+        days.into_iter().map(weekday_short).collect::<Vec<_>>().join(", ")
+    };
+    let heading = match dates.first() {
+        Some(_) if week && dates.contains(&now.date) => "Diese Woche".to_string(),
+        Some(first) if week => format!("Kalenderwoche {}", week_number(*first)),
+        Some(first) => upper(&relative_day(*first, now.date)),
+        None => String::new(),
+    };
+    rsx! {
+        section { class: "mt-6",
+            div { class: "flex items-baseline justify-between px-2 pb-1.5",
+                h2 { class: "text-sm font-semibold", "{heading}" }
+                span { class: "text-[13px] text-soft tabular-nums", "{duration(sum)}" }
+            }
+            if works.is_empty() {
+                p { class: "px-2 text-[13px] text-pretty text-soft",
+                    "Noch nichts gestoppt. Starte die Uhr bei einem Ticket, oder zieh im Kalender über eine freie Zeit, um etwas nachzutragen."
+                }
+            }
+            ul {
+                for total in works {
+                    TotalRow { key: "{total.work.ticket}:{total.work.title}", days: if week { days_of(&total.work) } else { String::new() }, total, week }
+                }
+            }
+        }
+    }
+}
+
+fn start_or_pause(work: &Work, running: bool) {
+    if running { store::pause() } else { store::start(work.clone()) }
+}
+
+#[component]
+fn TotalRow(
+    total: Total,
+    week: bool,
+    /// In der Wochenansicht: an welchen Tagen daran gearbeitet wurde
+    days: String,
+) -> Element {
+    let work = total.work.clone();
+    let known = STATE.read().tickets.iter().any(|ticket| ticket.id == work.ticket);
+    let key = format!("total:{}", work.ticket);
+    let open = known && SELECTED.read().as_ref().is_some_and(|selected| selected.key == key);
+    let selected = Selected { key, what: Pop::Ticket(work.ticket.clone()), side: PopSide::Right };
+    // Am Tag steht vorn, wann es losging, in der Woche, wie viel es war.
+    let lead = if week { short_duration(total.minutes) } else { clock(total.start) };
+    let running = total.running;
+    rsx! {
+        li { class: "group relative",
+            button {
+                r#type: "button",
+                // Was nicht mehr auf dem Board steht, hat kein Ticketfenster.
+                disabled: !known,
+                class: "{super::hue(&work.ticket)}",
+                class: "grid w-full gap-x-2 rounded-xl px-2 py-2 text-left transition-colors",
+                class: if week { "grid-cols-[56px_minmax(0,1fr)_auto]" } else { "grid-cols-[46px_minmax(0,1fr)_auto]" },
+                class: if open { "bg-ink/7" } else { "enabled:hover:bg-ink/5" },
+                style: if open { "anchor-name: --pop" },
+                onclick: move |event| {
+                    event.stop_propagation();
+                    store::toggle_pop(selected.clone());
+                },
+                span { class: "text-sm leading-5 font-medium tabular-nums", "{lead}" }
+                span { class: "col-span-2 truncate text-sm leading-5 font-medium", "{work.title}" }
+                span { class: "col-start-2 mt-0.5 flex min-w-0 items-center gap-2 text-[13px] leading-5 whitespace-nowrap text-soft",
+                    if work.ticket.is_empty() {
+                        "Ohne Ticket"
+                    } else {
+                        super::parts::TicketId { id: work.ticket.clone() }
+                    }
+                    if running {
+                        span { class: "font-medium text-accent-ink", "läuft" }
+                    }
+                    if week {
+                        span { class: "truncate", "{days}" }
+                    } else if total.pieces > 1 && !running {
+                        span { class: "truncate", "{total.pieces} Stücke" }
+                    }
+                }
+                if !week {
+                    span { class: "mt-0.5 text-[13px] leading-5 text-soft tabular-nums transition-opacity group-hover:opacity-0", "{duration(total.minutes)}" }
+                }
+            }
+            button {
+                r#type: "button",
+                aria_label: if running { "Uhr anhalten" } else { "Weitermachen mit {work.label()}" },
+                class: "absolute right-2 bottom-1.5 grid size-6 place-items-center rounded-full border-[1.5px] border-ink/30 bg-card opacity-0 transition group-hover:opacity-100 hover:border-accent hover:bg-accent hover:text-white focus-visible:opacity-100 active:scale-90",
+                onclick: {
+                    let work = work.clone();
+                    move |_| start_or_pause(&work, running)
+                },
+                Icon { shape: if running { icons::PAUSE } else { icons::PLAY }, class: "size-3 fill-current", stroke: 1.5 }
+            }
+        }
+    }
+}
+
+const HEAD: &str = "flex items-baseline justify-between px-2 pb-1.5";
+/// Der runde Knopf vor einer Zeile, der die Uhr startet
+const START: &str = "grid size-8 shrink-0 place-items-center rounded-full border transition active:scale-90";
+
+/// Womit es weitergehen kann: die offenen Tickets des Boards und Arbeit ohne Ticket
+fn Launcher() -> Element {
+    let (state, log) = (STATE.read(), LOG.read());
+    let open = state.tickets.iter().filter(|ticket| !is_closed(ticket, &state.settings) && !state.adjust.done.contains_key(&ticket.id));
+    // Dieselbe Reihenfolge wie im Plan: Wichtiges und Fälliges zuerst, zusammengefasst nach Spalte.
+    let mut groups: Vec<(String, Vec<Ticket>)> = Vec::new();
+    for ticket in sort_tickets(open, &state, &HashSet::new()) {
+        let column = ticket.column.clone().unwrap_or_else(|| "Ohne Spalte".to_string());
+        match groups.iter_mut().find(|(name, _)| *name == column) {
+            Some((_, tickets)) => tickets.push(ticket.clone()),
+            None => groups.push((column, vec![ticket.clone()])),
+        }
+    }
+    // Erst die Spalten, an denen gerade gearbeitet wird, dann die übrigen wie auf dem Board
+    let columns = SYNC.read().columns.clone();
+    groups.sort_by_key(|(name, tickets)| {
+        let first = tickets.first().is_some_and(|ticket| ticket_role(ticket, &state.settings) == ColumnRole::First);
+        (!first, columns.iter().position(|column| column.name == *name).unwrap_or(usize::MAX))
+    });
+    let running = log.running().map(|running| running.work.clone());
+    // Was zuletzt ohne Ticket lief, lässt sich mit einem Griff wieder starten.
+    let mut recent: Vec<String> = Vec::new();
+    for entry in log.entries().iter().rev().filter(|entry| entry.work.ticket.is_empty()) {
+        if !recent.contains(&entry.work.title) && recent.len() < 4 {
+            recent.push(entry.work.title.clone());
+        }
+    }
+    let on_board = |id: &&String| state.tickets.iter().any(|ticket| ticket.id == **id && !is_closed(ticket, &state.settings));
+    let runs = |work: &Work| running.as_ref().is_some_and(|running| running.same(work));
+    rsx! {
+        for (column, tickets) in groups {
+            section { key: "{column}", class: "mt-6",
+                div { class: HEAD,
+                    h2 { class: "text-sm font-semibold", "{column}" }
+                    span { class: "text-[13px] text-soft tabular-nums", "{tickets.len()}" }
+                }
+                ul {
+                    for ticket in tickets {
+                        OpenRow { key: "{ticket.id}", running: runs(&Work::new(&ticket.id, &ticket.title)), ticket }
+                    }
+                }
+            }
+        }
+
+        section { class: "mt-6",
+            div { class: HEAD,
+                h2 { class: "text-sm font-semibold", "Ohne Ticket" }
+            }
+            ul {
+                for title in recent {
+                    li { key: "{title}",
+                        button {
+                            r#type: "button",
+                            class: "group flex h-11 w-full items-center gap-3 rounded-xl px-2 text-left text-sm font-medium transition-colors hover:bg-ink/5",
+                            onclick: {
+                                let work = Work::new("", &title);
+                                let running = runs(&work);
+                                move |_| start_or_pause(&work, running)
+                            },
+                            if runs(&Work::new("", &title)) {
+                                span { class: "{START} border-accent bg-accent text-white",
+                                    Icon { shape: icons::PAUSE, class: "size-3.5 fill-current", stroke: 1.5 }
+                                }
+                            } else {
+                                span { class: "{START} border-line bg-card text-soft group-hover:border-accent group-hover:bg-accent group-hover:text-white",
+                                    Icon { shape: icons::PLAY, class: "size-3.5 fill-current", stroke: 1.5 }
+                                }
+                            }
+                            span { class: "min-w-0 flex-1 truncate", "{title}" }
+                        }
+                    }
+                }
+                li {
+                    button {
+                        r#type: "button",
+                        class: "group flex h-11 w-full items-center gap-3 rounded-xl px-2 text-left text-sm font-medium text-soft transition-colors hover:bg-ink/5 hover:text-ink",
+                        onclick: move |_| store::open_panel(Panel::Pick(Pick::Start)),
+                        span { class: "{START} border-dashed border-ink/25",
+                            Icon { shape: icons::PLUS, class: "size-4" }
+                        }
+                        "Etwas anderes"
+                    }
+                }
+            }
+        }
+
+        Folded { title: "Von dir abgehakt", ids: state.adjust.done.keys().filter(on_board).cloned().collect::<Vec<_>>(), restore: Restore::Reopen }
+    }
+}
+
+#[component]
+fn OpenRow(ticket: Ticket, running: bool) -> Element {
+    let today = NOW().date;
+    let work = Work::new(&ticket.id, &ticket.title);
+    let spent = LOG.read().spent_on(&work, system::now());
+    let due = ticket.due.map(|due| due_label(due, today));
+    let key = format!("open:{}", ticket.id);
+    let open = SELECTED.read().as_ref().is_some_and(|selected| selected.key == key);
+    let selected = Selected { key, what: Pop::Ticket(ticket.id.clone()), side: PopSide::Right };
+    rsx! {
+        li { class: "relative", class: "{super::hue(&ticket.id)}",
+            button {
+                r#type: "button",
+                class: "grid w-full grid-cols-[46px_minmax(0,1fr)_auto] gap-x-2 rounded-xl px-2 py-2 text-left transition-colors",
+                class: if open { "bg-ink/7" } else { "hover:bg-ink/5" },
+                style: if open { "anchor-name: --pop" },
+                onclick: move |event| {
+                    event.stop_propagation();
+                    store::toggle_pop(selected.clone());
+                },
+                // Hier liegt der Knopf, der die Uhr startet.
+                span { class: "row-span-2" }
+                span { class: "col-span-2 truncate text-sm leading-5 font-medium", "{ticket.title}" }
+                span { class: "mt-0.5 flex min-w-0 items-center gap-2 text-[13px] leading-5 whitespace-nowrap text-soft",
+                    super::parts::TicketId { id: ticket.id.clone() }
+                    Priority { value: ticket.priority.clone() }
+                    if running {
+                        span { class: "font-medium text-accent-ink", "läuft" }
+                    } else if let Some((text, urgent)) = due {
+                        span { class: "truncate", class: if urgent { "font-medium text-signal-ink" }, "{text}" }
+                    }
+                }
+                if spent > 0 {
+                    span { class: "mt-0.5 text-[13px] leading-5 text-soft tabular-nums", title: "Bisher gestoppt", "{duration(spent)}" }
+                }
+            }
+            button {
+                r#type: "button",
+                aria_label: if running { "Uhr anhalten" } else { "Uhr für {ticket.id} starten" },
+                class: "absolute top-1/2 left-2 -translate-y-1/2 {START}",
+                class: if running { "border-accent bg-accent text-white" } else { "border-line bg-card text-soft hover:border-accent hover:bg-accent hover:text-white" },
+                onclick: move |_| start_or_pause(&work, running),
+                Icon { shape: if running { icons::PAUSE } else { icons::PLAY }, class: "size-3.5 fill-current", stroke: 1.5 }
+            }
+        }
+    }
+}

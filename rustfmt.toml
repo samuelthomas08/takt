@@ -1,0 +1,3 @@
+# Etwas breiter als üblich, damit die Oberfläche (rsx) nicht in lauter kurze Zeilen zerfällt
+max_width = 140
+use_small_heuristics = "Max"

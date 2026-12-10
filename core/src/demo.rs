@@ -1,0 +1,124 @@
+//! Beispieldaten zum Ausprobieren, immer passend zum heutigen Tag.
+
+use chrono::{DateTime, Local, NaiveDate, TimeDelta};
+
+use crate::planner::{Interval, is_workday, subtract};
+use crate::time::{add_days, moment_of};
+use crate::track::{Entry, Running, TimeLog, Work};
+use crate::types::{Column, Minute, Settings, Ticket};
+
+type Row = (&'static str, &'static str, &'static str, &'static str, Option<Minute>, Minute, Option<i64>);
+
+/// Nummer, Titel, Spalte, Priorität, Schätzung, erfasste Zeit, fällig in so vielen Tagen
+const TICKETS: &[Row] = &[
+    ("WEB-412", "Sitzung läuft mitten im Formular ab", "In Arbeit", "Critical", Some(180), 60, None),
+    ("WEB-398", "CSV-Export bricht bei Umlauten ab", "Offen", "Major", Some(90), 0, Some(0)),
+    ("WEB-431", "Preise in der Übersicht falsch gerundet", "Offen", "Major", Some(60), 0, Some(1)),
+    ("APP-87", "Push-Nachrichten kommen auf Android doppelt an", "Offen", "Major", Some(120), 0, None),
+    ("OPS-33", "Backup-Skript auf den neuen Server umziehen", "Offen", "Normal", None, 0, None),
+    ("WEB-420", "Treffer in der Suche hervorheben", "Offen", "Normal", Some(45), 0, None),
+    ("APP-91", "Bilder vor dem Hochladen verkleinern", "Offen", "Normal", Some(240), 30, Some(5)),
+    ("WEB-405", "Fokus im Menü sichtbar machen", "Offen", "Normal", Some(150), 0, None),
+    ("APP-64", "Konflikte beim Offline-Abgleich auflösen", "Offen", "Normal", Some(720), 0, Some(12)),
+    ("OPS-29", "Zertifikat der Testumgebung erneuern", "Offen", "Minor", Some(30), 0, Some(8)),
+    ("WEB-388", "Ladezeit der Startseite halbieren", "Review", "Normal", Some(300), 210, None),
+    ("WEB-377", "Fehlermeldung bei leerem Warenkorb", "Fertig", "Normal", Some(60), 60, None),
+];
+
+pub fn columns() -> Vec<Column> {
+    ["Offen", "In Arbeit", "Review", "Fertig"].map(|name| Column { name: name.into(), resolved: name == "Fertig" }).into()
+}
+
+pub fn tickets(today: NaiveDate) -> Vec<Ticket> {
+    let ticket = |(index, &(id, title, column, priority, estimate, spent, due)): (usize, &Row)| Ticket {
+        id: id.into(),
+        title: title.into(),
+        column: Some(column.into()),
+        resolved: column == "Fertig",
+        priority: Some(priority.into()),
+        estimate,
+        spent: Some(spent),
+        due: due.map(|days| add_days(today, days)),
+        board_index: index,
+    };
+    TICKETS.iter().enumerate().map(ticket).collect()
+}
+
+/// Womit der Beispieltag verbracht wird, der Reihe nach: Ticket oder freier Text, und wie lange.
+const WORK: &[(&str, Minute)] = &[
+    ("WEB-412", 80),
+    ("Daily", 15),
+    ("WEB-398", 55),
+    ("WEB-431", 40),
+    ("APP-87", 75),
+    ("WEB-412", 50),
+    ("WEB-420", 45),
+    ("APP-91", 90),
+    ("WEB-405", 60),
+];
+
+fn work(name: &str) -> Work {
+    match TICKETS.iter().find(|row| row.0 == name) {
+        Some(row) => Work::new(row.0, row.1),
+        None => Work::new("", name),
+    }
+}
+
+/// Füllt die Arbeitszeit eines Tages der Reihe nach. Was um `until` noch läuft, kommt als Zweites zurück.
+fn fill(date: NaiveDate, settings: &Settings, until: Minute, shift: usize) -> (Vec<Entry>, Option<(Work, Minute)>) {
+    let pause = settings.fixed.iter().map(|f| Interval::new(f.start, f.end));
+    let free = pause.fold(vec![Interval::new(settings.work_start, settings.work_end.min(until))], subtract);
+    let mut pieces = WORK.iter().cycle().skip(shift);
+    let mut entries = Vec::new();
+    let mut open = None;
+    for slot in free {
+        let mut start = slot.start;
+        while start < slot.end {
+            let (name, minutes) = pieces.next().copied().unwrap_or(WORK[0]);
+            let end = (start + minutes).min(slot.end);
+            // Wer an der Grenze noch nicht fertig war, arbeitet gerade daran.
+            if end == until && start + minutes > until {
+                open = Some((work(name), start));
+            } else {
+                entries.push(Entry { id: 0, date, start, end, work: work(name) });
+            }
+            start = end;
+        }
+    }
+    (entries, open)
+}
+
+/// Ein paar gestoppte Tage, damit die Done-Liste nicht leer ist. Heute läuft die Uhr noch.
+pub fn log(now: DateTime<Local>, settings: &Settings) -> TimeLog {
+    let today = moment_of(now);
+    let past = (1..=9).map(|back| add_days(today.date, -back)).filter(|date| is_workday(*date, settings));
+    let mut entries: Vec<Entry> = past.take(6).enumerate().flat_map(|(i, date)| fill(date, settings, 24 * 60, i * 2 + 1).0).collect();
+    let (mut done, open) = if is_workday(today.date, settings) { fill(today.date, settings, today.minute, 0) } else { Default::default() };
+    entries.append(&mut done);
+    let running = open.map(|(work, start)| Running { work, since: now - TimeDelta::minutes(i64::from(today.minute - start)) });
+    TimeLog::new(entries, running)
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+
+    use super::*;
+    use crate::time::clock;
+
+    #[test]
+    fn stoppt_den_beispieltag_bis_jetzt() {
+        let now = Local.with_ymd_and_hms(2026, 12, 10, 10, 7, 30).unwrap();
+        let log = log(now, &Settings::default());
+        let today: Vec<_> = log.entries().iter().filter(|e| e.date == now.date_naive()).collect();
+        let shown: Vec<_> = today.iter().map(|e| format!("{} {}-{}", e.work.label(), clock(e.start), clock(e.end))).collect();
+        assert_eq!(shown, ["WEB-412 08:00-09:20", "Daily 09:20-09:35"]);
+        let running = log.running().unwrap();
+        assert_eq!((running.work.ticket.as_str(), running.since), ("WEB-398", Local.with_ymd_and_hms(2026, 12, 10, 9, 35, 30).unwrap()));
+
+        // Die Tage davor sind voll, ohne Pause und ohne Wochenende.
+        let wednesday: Minute = log.entries().iter().filter(|e| e.date == add_days(now.date_naive(), -1)).map(|e| e.end - e.start).sum();
+        assert_eq!(wednesday, 8 * 60);
+        assert!(log.entries().iter().all(|e| is_workday(e.date, &Settings::default()) && !(e.start < 13 * 60 && e.end > 12 * 60)));
+    }
+}

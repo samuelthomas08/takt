@@ -1,0 +1,74 @@
+[workspace]
+members = ["core"]
+exclude = ["vendor"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+repository = "https://github.com/samuelthomas08/takt"
+
+[workspace.dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[package]
+name = "takt"
+description = "Stoppt deine Zeit auf YouTrack-Tickets und zeigt im Kalender, was du wann gemacht hast"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "Takt"
+path = "src/main.rs"
+
+[dependencies]
+takt-core = { path = "core" }
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64 = "0.22"
+dioxus = { version = "0.7.10", default-features = false, features = ["desktop", "document", "hooks", "html", "launch", "macro", "signals"] }
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+webbrowser = "1"
+winreg = "0.56"
+
+[dependencies.windows-sys]
+version = "0.61.2"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[lints.clippy]
+# Meldet sich auch dort, wo der Anfangswert schon `const` ist.
+missing_const_for_thread_local = "allow"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# Damit das Bauen ohne Visual Studio klappt, siehe vendor/windows-link
+[patch.crates-io]
+webbrowser = { path = "vendor/webbrowser" }
+windows-link = { path = "vendor/windows-link" }
+windows-link-0-1 = { package = "windows-link", path = "vendor/windows-link-0.1" }

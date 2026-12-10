@@ -1,0 +1,502 @@
+/* VOICE   Werkzeug für jeden Tag: ruhig, genau, schnell zu erfassen
+   IDEA    Ein Tagesblatt: links hängen die Stunden, die Tickets liegen als Blöcke darauf
+   PICTURE Der Kalender selbst; nur das laufende Ticket ist ein voller Farbblock
+   COLOUR  Weiß oder tiefes Grau, ein Kobaltblau in drei Stärken, Zinnober nur für „jetzt“ und „überfällig“
+   TYPE    Geist (die Hausschrift von shadcn), große Zeiten in dünnem Schnitt
+   LAYOUT  Links schmal: Jetzt und Danach. Rechts der Tag in voller Höhe
+
+   Aus dieser Datei entsteht assets/app.css, siehe README. Die Klassen stehen in src/ui. */
+
+@import 'tailwindcss' source(none);
+@source '../src';
+
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #0c0c0e);
+  --side: light-dark(#f5f5f6, #131315);
+  --card: light-dark(#ffffff, #1c1c1f);
+  --ink: light-dark(#121214, #f4f4f5);
+  --soft: light-dark(#5d5d67, #a2a2ad);
+  --line: light-dark(#e6e6e9, #2a2a2e);
+  --accent: light-dark(#2141f5, #3d59ff);
+  --accent-deep: light-dark(#1831cc, #2c45df);
+  --accent-ink: light-dark(#1d37cf, #aebaff);
+  --tint: light-dark(#e9edff, #1b2148);
+  --tint-hover: light-dark(#dbe2ff, #242c5e);
+  --signal: light-dark(#e2371a, #ff6b4a);
+  --signal-ink: light-dark(#b52a10, #ff9a80);
+  --signal-tint: light-dark(#fff0ec, #35190f);
+
+  /* Federn als Dauer und Verlauf: Blöcke, gleitende Markierung, Listenzeilen, Karte „Jetzt“, Startbild */
+  --spring-block: 0.41s linear(0, 0.023, 0.0784, 0.1495, 0.2333, 0.3201, 0.4054, 0.4827, 0.5573, 0.6247, 0.6846, 0.7371, 0.7807, 0.8198, 0.853, 0.881, 0.9033, 0.9228, 0.9388, 0.9519, 0.9625, 0.9707, 0.9775, 0.983, 0.9873, 0.9905, 0.9931, 0.9951, 0.9967, 0.9978, 0.9986, 0.9992, 0.9997, 1, 1.0002, 1.0003, 1);
+  --spring-marker: 0.47s linear(0, 0.0374, 0.1243, 0.2355, 0.354, 0.4733, 0.5782, 0.67, 0.7477, 0.8118, 0.8632, 0.9036, 0.9345, 0.9577, 0.9751, 0.9869, 0.9949, 1.0002, 1.0033, 1.005, 1.0057, 1.0057, 1.0054, 1.0048, 1.0041, 1.0034, 1.0028, 1.0022, 1.0017, 1.0013, 1.001, 1.0007, 1.0005, 1.0003, 1.0002, 1.0001, 1);
+  --spring-row: 0.4s linear(0, 0.0232, 0.0792, 0.158, 0.2427, 0.3298, 0.4149, 0.4985, 0.5718, 0.6377, 0.696, 0.7469, 0.7927, 0.8299, 0.8615, 0.8879, 0.9108, 0.9288, 0.9436, 0.9557, 0.9654, 0.9736, 0.9797, 0.9846, 0.9885, 0.9916, 0.9939, 0.9957, 0.997, 0.998, 0.9988, 0.9993, 0.9997, 0.9999, 1.0001, 1.0002, 1);
+  --spring-card: 0.59s linear(0, 0.0358, 0.1196, 0.2237, 0.3387, 0.4511, 0.5547, 0.6437, 0.7225, 0.7882, 0.8417, 0.8844, 0.9169, 0.9426, 0.962, 0.9762, 0.9861, 0.9932, 0.998, 1.001, 1.0028, 1.0036, 1.004, 1.0039, 1.0036, 1.0032, 1.0028, 1.0023, 1.0019, 1.0015, 1.0012, 1.0009, 1.0007, 1.0005, 1.0004, 1.0003, 1);
+  --spring-picture: 1.12s linear(0, 0.0293, 0.0998, 0.1939, 0.2953, 0.3967, 0.4926, 0.5813, 0.6585, 0.7252, 0.7818, 0.8289, 0.8683, 0.8996, 0.9246, 0.9443, 0.9599, 0.9716, 0.9805, 0.9871, 0.992, 0.9955, 0.9979, 0.9995, 1.0005, 1.0012, 1.0015, 1.0016, 1.0016, 1.0015, 1.0014, 1.0012, 1.0011, 1.0009, 1.0007, 1.0006, 1);
+  --quick: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --gentle: cubic-bezier(0.25, 0.1, 0.35, 1);
+}
+
+@theme inline {
+  --font-sans: 'Geist Variable', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  --color-bg: var(--bg);
+  --color-side: var(--side);
+  --color-card: var(--card);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-deep: var(--accent-deep);
+  --color-accent-ink: var(--accent-ink);
+  --color-tint: var(--tint);
+  --color-tint-hover: var(--tint-hover);
+  --color-signal: var(--signal);
+  --color-signal-ink: var(--signal-ink);
+  --color-signal-tint: var(--signal-tint);
+}
+
+@layer base {
+  html,
+  body,
+  #main {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.45 var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  input,
+  .selectable {
+    user-select: text;
+  }
+  /* Alles, was sich anklicken lässt, zeigt die Hand. Beim Ziehen eines Blocks gilt der Zeiger der Fläche darunter. */
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  summary,
+  [role='option'] {
+    cursor: pointer;
+  }
+  :is(.cursor-grabbing, .cursor-ns-resize) button {
+    cursor: inherit;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--accent);
+    color: #fff;
+  }
+  ::-webkit-scrollbar {
+    width: 12px;
+  }
+  ::-webkit-scrollbar-thumb {
+    border: 4px solid transparent;
+    border-radius: 99px;
+    background: color-mix(in oklab, var(--ink) 22%, transparent) content-box;
+  }
+}
+
+/* ── Fenster ──────────────────────────────────────────────────────────────── */
+
+/* Fensterleiste: ziehbar, rechts bleibt Platz für die drei Fensterknöpfe */
+.drag {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+.drag :is(button, input, a, [role='tablist']) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.beside-controls {
+  padding-right: 149px;
+}
+
+/* Minimieren, Maximieren, Schließen: so breit und so gefärbt wie die Knöpfe von Windows 11 */
+.caption {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 60;
+  display: flex;
+  height: 51px;
+  app-region: no-drag;
+}
+.caption button {
+  display: grid;
+  width: 46px;
+  place-items: center;
+  color: var(--ink);
+  font: 10px 'Segoe Fluent Icons', 'Segoe MDL2 Assets';
+  outline-offset: -3px;
+  transition: background-color 0.1s;
+}
+.caption button:hover {
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+}
+.caption button:active {
+  background: color-mix(in oklab, var(--ink) 5%, transparent);
+}
+.caption.on-accent button {
+  color: #fff;
+}
+.caption.on-accent button:hover {
+  background: rgb(255 255 255 / 0.16);
+}
+.caption button.close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+.caption button.close:active {
+  background: #c42b1ce6;
+  color: #fff;
+}
+
+/* Der obere Fensterrand, an dem man die Höhe zieht. Die anderen Ränder gehören Windows. */
+.edge {
+  position: fixed;
+  top: 0;
+  z-index: 70;
+  height: 5px;
+  app-region: no-drag;
+}
+
+/* ── Flächen ──────────────────────────────────────────────────────────────── */
+
+/* Farbe je Projekt. Eine dieser Klassen stellt in ihrem Bereich das Blau auf die Farbe des Projekts um:
+   Was dort „accent“ oder „tint“ benutzt, folgt von selbst. Die erste Farbe (hue-0) ist das Blau der App.
+   Jede Farbe trägt weiße Schrift auf „accent“ und ihre eigene Schrift auf „tint“, hell wie dunkel. */
+.hue-1 {
+  --accent: light-dark(#047857, #0b8460);
+  --accent-deep: light-dark(#065f46, #076e50);
+  --accent-ink: light-dark(#065f46, #7ee0b8);
+  --tint: light-dark(#e2f6ec, #0f2e25);
+  --tint-hover: light-dark(#cfeedd, #153d31);
+}
+.hue-2 {
+  --accent: light-dark(#bd5406, #b8590a);
+  --accent-deep: light-dark(#92400e, #9a4a08);
+  --accent-ink: light-dark(#8a3d0c, #fcc96a);
+  --tint: light-dark(#fdf0d5, #33230a);
+  --tint-hover: light-dark(#fae3b4, #44300f);
+}
+.hue-3 {
+  --accent: light-dark(#be185d, #c7246a);
+  --accent-deep: light-dark(#9d174d, #a81b57);
+  --accent-ink: light-dark(#9d174d, #f9a8d4);
+  --tint: light-dark(#fde9f3, #3b1428);
+  --tint-hover: light-dark(#fad6e8, #4c1a34);
+}
+.hue-4 {
+  --accent: light-dark(#7c3aed, #8349f2);
+  --accent-deep: light-dark(#6d28d9, #6d33de);
+  --accent-ink: light-dark(#6427cf, #c9bbff);
+  --tint: light-dark(#f0ebff, #26184a);
+  --tint-hover: light-dark(#e3daff, #32205f);
+}
+.hue-5 {
+  --accent: light-dark(#0e7490, #0e7f9c);
+  --accent-deep: light-dark(#155e75, #0b6a83);
+  --accent-ink: light-dark(#125a70, #7ddff0);
+  --tint: light-dark(#def5fa, #0d2c36);
+  --tint-hover: light-dark(#c8edf5, #123a47);
+}
+
+/* Feste Zeiten wie Pause: schraffiert, damit sie nie mit Tickets verwechselt werden */
+.hatch {
+  background: repeating-linear-gradient(-45deg, var(--line) 0 1px, transparent 1px 8px);
+}
+
+.dots {
+  background-image: radial-gradient(#fff 1.1px, transparent 1.2px);
+  background-size: 14px 14px;
+}
+
+/* Lichtlauf um den Rand, wenn ein neues Ticket dran ist. Zwei Runden, dann Ruhe. */
+@property --beam {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+.beam::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 2px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(from var(--beam), transparent 0 65%, #fff 90%, transparent);
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  opacity: 0;
+  animation:
+    beam 2.2s linear 2,
+    beam-show 4.4s ease-out;
+}
+@keyframes beam {
+  to {
+    --beam: 360deg;
+  }
+}
+@keyframes beam-show {
+  12%,
+  80% {
+    opacity: 1;
+  }
+}
+
+/* ── Bewegung ─────────────────────────────────────────────────────────────── */
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(4px);
+  }
+}
+.pop-in {
+  animation: pop-in 0.16s var(--quick);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Blöcke im Kalender gleiten an ihren neuen Platz und kommen von unten herein. */
+@keyframes block-in {
+  from {
+    translate: 0 10px;
+  }
+}
+.tile {
+  transition:
+    top var(--spring-block),
+    height var(--spring-block),
+    opacity 0.2s,
+    color 0.15s,
+    background-color 0.15s,
+    border-color 0.15s;
+  animation:
+    block-in var(--spring-block),
+    fade-in 0.2s;
+}
+/* Beim Ziehen folgt der Block der Hand ohne Nachfedern. */
+.tile.held {
+  transition: none;
+}
+
+/* Die Karte „Jetzt“ erscheint neu, sobald ein anderes Ticket dran ist. */
+@keyframes card-in {
+  from {
+    opacity: 0;
+    scale: 0.98;
+  }
+}
+.card-in {
+  animation: card-in var(--spring-card);
+}
+
+/* Listenzeilen rutschen von ihrem alten Platz an den neuen. Zwei Namen, damit jede Änderung neu startet. */
+@keyframes slide-a {
+  from {
+    translate: 0 var(--from);
+  }
+}
+@keyframes slide-b {
+  from {
+    translate: 0 var(--from);
+  }
+}
+.slide-a {
+  animation: slide-a var(--spring-row);
+}
+.slide-b {
+  animation: slide-b var(--spring-row);
+}
+
+/* Ziffern rollen beim Wechsel nach oben weg. */
+@keyframes roll-in {
+  from {
+    translate: 0 70%;
+    opacity: 0;
+  }
+}
+@keyframes roll-out {
+  to {
+    translate: 0 -70%;
+    opacity: 0;
+  }
+}
+.roll-in {
+  animation: roll-in 0.32s var(--quick);
+}
+.roll-out {
+  position: absolute;
+  inset: 0.04em 0 auto;
+  animation: roll-out 0.32s var(--quick) forwards;
+}
+
+/* Die Karten des Startbilds fliegen vom Board an ihren Platz im Tag. */
+@keyframes fly-in {
+  from {
+    translate: var(--x) var(--y);
+    rotate: var(--turn);
+  }
+}
+.fly-in {
+  animation:
+    fly-in var(--spring-picture) var(--wait) backwards,
+    fade-in 0.3s var(--fade-wait) backwards;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    translate: 0 100%;
+  }
+}
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    translate: 0 40%;
+  }
+}
+.toast {
+  animation: toast-in 0.4s ease;
+}
+.toast.leaving {
+  animation: toast-out 0.2s ease forwards;
+}
+
+/* Klappt ohne feste Höhe auf und zu. */
+.fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 0.3s var(--gentle),
+    opacity 0.3s var(--gentle);
+}
+.fold.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.fold > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ── Was an einem anderen Element hängt ───────────────────────────────────── */
+
+/* Umschalter: die Markierung hängt am gewählten Knopf und gleitet beim Wechsel hinüber. */
+.seg {
+  anchor-scope: --seg;
+}
+.seg > [aria-pressed='true'] {
+  anchor-name: --seg;
+}
+.seg-marker {
+  position: absolute;
+  position-anchor: --seg;
+  top: anchor(top);
+  left: anchor(left);
+  width: anchor-size(width);
+  height: anchor-size(height);
+  transition:
+    left var(--spring-marker),
+    width var(--spring-marker);
+}
+
+/* Hinweis unter einem Knopf: erscheint nach kurzem Zögern, bei Tastaturfokus sofort. */
+.tip-host {
+  anchor-name: --tip;
+  anchor-scope: --tip;
+}
+.tip {
+  position: fixed;
+  position-anchor: --tip;
+  position-area: bottom;
+  position-try-fallbacks: flip-block;
+  margin-top: 6px;
+  pointer-events: none;
+  visibility: hidden;
+}
+.tip-host:hover > .tip {
+  visibility: visible;
+  transition: visibility 0s 0.45s;
+  animation: pop-in 0.16s var(--quick) 0.45s backwards;
+}
+.tip-host:focus-visible > .tip {
+  visibility: visible;
+  animation: pop-in 0.16s var(--quick);
+}
+.tip-host:active > .tip,
+.tip-host[data-quiet] > .tip {
+  visibility: hidden;
+}
+
+/* Ticketfenster: hängt an Block oder Zeile, 8 px daneben. Passt es dort nicht ins Fenster,
+   rückt es an den unteren Rand oder wechselt die Seite, und bleibt dabei 16 px vom Fensterrand weg. */
+.pop {
+  position: fixed;
+  z-index: 40;
+  position-anchor: --pop;
+}
+.pop[data-side='right'] {
+  top: anchor(top);
+  left: anchor(right);
+  margin: 0 16px 16px 8px;
+  position-try-fallbacks: --right-low, --left, --left-low;
+}
+.pop[data-side='bottom'] {
+  top: anchor(bottom);
+  left: anchor(left);
+  margin: 8px 16px 16px 0;
+  position-try-fallbacks: --above, --low;
+}
+@position-try --right-low {
+  top: auto;
+  bottom: 0;
+}
+@position-try --left {
+  right: anchor(left);
+  left: auto;
+  margin: 0 8px 16px 16px;
+}
+@position-try --left-low {
+  top: auto;
+  right: anchor(left);
+  bottom: 0;
+  left: auto;
+  margin: 0 8px 16px 16px;
+}
+@position-try --above {
+  top: auto;
+  bottom: anchor(top);
+  margin: 16px 16px 8px 0;
+}
+@position-try --low {
+  top: auto;
+  bottom: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+  }
+}

@@ -1,0 +1,26 @@
+name: Prüfung
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pruefen:
+    name: Form, Clippy, Tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # rust-toolchain.toml legt die Werkzeugkette fest; rustup lädt sie beim ersten Aufruf.
+      - name: Werkzeugkette
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - name: Form
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets
+      - name: Tests
+        run: cargo test --workspace

@@ -1,0 +1,4 @@
+[target.x86_64-pc-windows-gnu]
+linker = "rust-lld"
+# Zufallszahlen über advapi32 statt bcryptprimitives, siehe vendor/windows-link
+rustflags = ["--cfg", 'getrandom_backend="windows_legacy"']

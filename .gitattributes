@@ -1,0 +1,7 @@
+# Zeilenenden im Repository einheitlich, egal auf welchem Rechner
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.woff2 binary
+*.dll binary

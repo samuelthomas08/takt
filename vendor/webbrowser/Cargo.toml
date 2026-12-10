@@ -1,0 +1,9 @@
+[package]
+name = "webbrowser"
+version = "1.2.8"
+edition = "2021"
+description = "Öffnet Links im Standardbrowser, ersetzt die gleichnamige Kiste"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

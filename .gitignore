@@ -1,0 +1,5 @@
+/target/
+/release/
+/node_modules/
+/test/ui/profile/
+*.log

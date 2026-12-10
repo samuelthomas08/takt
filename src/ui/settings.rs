@@ -1,0 +1,478 @@
+//! Die Einstellungen: Arbeitszeit, Umgang mit Tickets und die Verbindung zu YouTrack.
+
+use dioxus::prelude::*;
+use takt_core::fields::role_of;
+use takt_core::time::{clock, parse_clock};
+use takt_core::types::{ColumnRole, FixedBlock, HUES, Minute, Settings, project_of};
+use takt_core::youtrack::Board;
+
+use super::icons;
+use super::parts::{Button, INPUT, Icon, Segmented, Switch, Variant, merge};
+use super::{HUE_NAMES, hue_class};
+use crate::store::{self, Mode, STATE, SYNC, Tab};
+use crate::system;
+
+const DAYS: [&str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const TABS: [(Tab, &str, &str); 3] = [
+    (Tab::Time, "Arbeitszeit", icons::CALENDAR_CLOCK),
+    (Tab::Tickets, "Tickets", icons::LIST_CHECKS),
+    (Tab::Youtrack, "YouTrack", icons::PLUG),
+];
+
+#[component]
+pub fn SettingsDialog(tab: Tab) -> Element {
+    let mut tab = use_signal(|| tab);
+    let draft = use_signal(|| STATE.peek().settings.clone());
+    // Der Schlüssel gehört nicht zu den Einstellungen: Er wird geprüft und landet dann im Tresor von Windows.
+    let key = use_signal(String::new);
+    let busy = SYNC.read().busy;
+    let typed = !key.read().trim().is_empty();
+    let error = {
+        let draft = draft.read();
+        if draft.work_end - draft.work_start < 30 {
+            "Das Arbeitsende muss nach dem Beginn liegen."
+        } else if draft.fixed.iter().any(|fixed| fixed.end <= fixed.start) {
+            "Bei einer festen Zeit liegt das Ende vor dem Beginn."
+        } else {
+            ""
+        }
+    };
+    let dirty = *draft.read() != STATE.read().settings;
+    let save = move |_| {
+        let draft = draft.peek().clone();
+        let typed = key.peek().trim().to_string();
+        if typed.is_empty() {
+            store::save_settings(draft);
+            store::close_panel();
+            return store::toast("Einstellungen gespeichert", false);
+        }
+        // Erst wenn das Board mit dem neuen Schlüssel lesbar ist, gilt auch die neue Adresse.
+        tab.set(Tab::Youtrack);
+        store::connect(draft.board_url.clone(), typed);
+        let board_url = STATE.peek().settings.board_url.clone();
+        store::save_settings(Settings { board_url, ..draft });
+    };
+
+    rsx! {
+        div { class: "fixed inset-0 z-40 bg-black/35 backdrop-blur-[2px]", onclick: move |_| store::close_panel() }
+        div {
+            role: "dialog",
+            aria_modal: "true",
+            aria_label: "Einstellungen",
+            tabindex: "-1",
+            class: "pop-in fixed inset-0 z-50 m-auto flex h-[min(620px,calc(100vh-48px))] w-[min(820px,calc(100vw-48px))] overflow-hidden rounded-3xl border border-line bg-card shadow-[0_32px_80px_-20px_rgb(0_0_0/0.45)] outline-none",
+            onmounted: move |event| async move {
+                let _ = event.set_focus(true).await;
+            },
+            nav { class: "flex w-[196px] shrink-0 flex-col gap-1 bg-side p-4", aria_label: "Bereiche",
+                h2 { class: "px-3 pt-1 pb-4 text-lg font-semibold tracking-[-0.01em]", "Einstellungen" }
+                for (this, name, icon) in TABS {
+                    button {
+                        key: "{name}",
+                        r#type: "button",
+                        aria_current: if tab() == this { "true" } else { "false" },
+                        class: "flex h-9 items-center gap-2.5 rounded-[10px] px-3 text-sm font-medium transition-colors",
+                        class: if tab() == this { "bg-ink/8 text-ink" } else { "text-soft hover:text-ink" },
+                        onclick: move |_| tab.set(this),
+                        Icon { shape: icon, class: "size-[18px]", stroke: 1.9 }
+                        " {name}"
+                    }
+                }
+            }
+
+            div { class: "flex min-w-0 flex-1 flex-col",
+                button {
+                    r#type: "button",
+                    aria_label: "Schließen",
+                    class: "absolute top-4 right-4 grid size-8 place-items-center rounded-lg text-soft hover:bg-ink/6 hover:text-ink",
+                    onclick: move |_| store::close_panel(),
+                    Icon { shape: icons::X, class: "size-[18px]" }
+                }
+                div { class: "min-h-0 flex-1 space-y-7 overflow-y-auto p-7 pr-14",
+                    match tab() {
+                        Tab::Time => rsx! {
+                            TimeTab { draft }
+                        },
+                        Tab::Tickets => rsx! {
+                            TicketsTab { draft }
+                        },
+                        Tab::Youtrack => rsx! {
+                            YoutrackTab { draft, typed_key: key }
+                        },
+                    }
+                }
+                footer { class: "flex items-center gap-2 border-t border-line px-7 py-4",
+                    p { class: "mr-auto text-sm text-signal-ink", role: "alert", "{error}" }
+                    Button { variant: Variant::Ghost, onclick: move |_| store::close_panel(), "Abbrechen" }
+                    Button {
+                        variant: Variant::Primary,
+                        disabled: !error.is_empty() || if typed { busy } else { !dirty },
+                        onclick: save,
+                        if typed {
+                            "Speichern und verbinden"
+                        } else {
+                            "Speichern"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn Group(title: &'static str, #[props(default)] hint: &'static str, children: Element) -> Element {
+    rsx! {
+        section {
+            h3 { class: "text-[15px] font-semibold", "{title}" }
+            if !hint.is_empty() {
+                p { class: "mt-0.5 max-w-[58ch] text-sm text-pretty text-soft", "{hint}" }
+            }
+            div { class: "mt-3", {children} }
+        }
+    }
+}
+
+#[component]
+fn TimeInput(#[props(into)] label: String, value: Minute, onchange: EventHandler<Minute>) -> Element {
+    rsx! {
+        input {
+            r#type: "time",
+            aria_label: "{label}",
+            class: merge(INPUT, "w-[104px] tabular-nums"),
+            value: "{clock(value)}",
+            // Halb getippte Zeiten bleiben stehen, bis sie vollständig sind.
+            oninput: move |event| {
+                if let Some(minute) = parse_clock(&event.value()) {
+                    onchange.call(minute);
+                }
+            },
+        }
+    }
+}
+
+#[component]
+fn DayToggles(#[props(into)] label: String, days: Vec<u32>, onchange: EventHandler<Vec<u32>>) -> Element {
+    rsx! {
+        div { role: "group", aria_label: "{label}", class: "flex gap-1",
+            for (day, name) in (1u32..).zip(DAYS) {
+                button {
+                    key: "{name}",
+                    r#type: "button",
+                    aria_pressed: if days.contains(&day) { "true" } else { "false" },
+                    class: "h-9 w-9 rounded-[10px] text-[13px] font-medium transition active:scale-95",
+                    class: if days.contains(&day) { "bg-accent text-white" } else { "bg-ink/6 text-soft hover:text-ink" },
+                    onclick: {
+                        let days = days.clone();
+                        move |_| {
+                            let mut days = days.clone();
+                            match days.iter().position(|other| *other == day) {
+                                Some(at) => drop(days.remove(at)),
+                                None => days.push(day),
+                            }
+                            days.sort_unstable();
+                            onchange.call(days);
+                        }
+                    },
+                    "{name}"
+                }
+            }
+        }
+    }
+}
+
+fn edit(mut draft: Signal<Settings>, id: &str, change: impl FnOnce(&mut FixedBlock)) {
+    if let Some(fixed) = draft.write().fixed.iter_mut().find(|fixed| fixed.id == id) {
+        change(fixed);
+    }
+}
+
+#[component]
+fn TimeTab(draft: Signal<Settings>) -> Element {
+    let mut autostart = use_signal(system::autostart);
+    let settings = draft.read().clone();
+    let add = move |_| {
+        let id = format!("fest-{}", system::now().timestamp_millis());
+        draft.write().fixed.push(FixedBlock { id, title: "Daily".into(), days: vec![1, 2, 3, 4, 5], start: 570, end: 585 });
+    };
+    rsx! {
+        Group { title: "Wann arbeitest du?",
+            div { class: "flex flex-wrap items-center gap-x-5 gap-y-3",
+                DayToggles { label: "Arbeitstage", days: settings.work_days.clone(), onchange: move |days| draft.write().work_days = days }
+                div { class: "flex items-center gap-2",
+                    TimeInput { label: "Arbeitsbeginn", value: settings.work_start, onchange: move |minute| draft.write().work_start = minute }
+                    span { class: "text-soft", "bis" }
+                    TimeInput { label: "Arbeitsende", value: settings.work_end, onchange: move |minute| draft.write().work_end = minute }
+                }
+            }
+        }
+
+        Group { title: "Feste Zeiten", hint: "Pause, Daily oder Jour fixe. Hier plant Takt keine Tickets ein.",
+            ul { class: "space-y-3",
+                for fixed in settings.fixed.iter().cloned() {
+                    li { key: "{fixed.id}", class: "rounded-2xl border border-line p-3",
+                        div { class: "flex items-center gap-2",
+                            input {
+                                aria_label: "Name",
+                                class: merge(INPUT, "min-w-0 flex-1"),
+                                placeholder: "Name",
+                                value: "{fixed.title}",
+                                oninput: {
+                                    let id = fixed.id.clone();
+                                    move |event: FormEvent| edit(draft, &id, |fixed| fixed.title = event.value())
+                                },
+                            }
+                            TimeInput {
+                                label: "{fixed.title}, Beginn",
+                                value: fixed.start,
+                                onchange: {
+                                    let id = fixed.id.clone();
+                                    move |minute| edit(draft, &id, |fixed| fixed.start = minute)
+                                },
+                            }
+                            TimeInput {
+                                label: "{fixed.title}, Ende",
+                                value: fixed.end,
+                                onchange: {
+                                    let id = fixed.id.clone();
+                                    move |minute| edit(draft, &id, |fixed| fixed.end = minute)
+                                },
+                            }
+                            button {
+                                r#type: "button",
+                                aria_label: "{fixed.title} entfernen",
+                                class: "grid size-9 shrink-0 place-items-center rounded-lg text-soft hover:bg-signal-tint hover:text-signal-ink",
+                                onclick: {
+                                    let id = fixed.id.clone();
+                                    move |_| draft.write().fixed.retain(|fixed| fixed.id != id)
+                                },
+                                Icon { shape: icons::TRASH, class: "size-[18px]", stroke: 1.9 }
+                            }
+                        }
+                        div { class: "mt-2",
+                            DayToggles {
+                                label: "Tage für {fixed.title}",
+                                days: fixed.days.clone(),
+                                onchange: {
+                                    let id = fixed.id.clone();
+                                    move |days| edit(draft, &id, |fixed| fixed.days = days)
+                                },
+                            }
+                        }
+                    }
+                }
+            }
+            Button { class: "mt-3", onclick: add,
+                Icon { shape: icons::PLUS, class: "size-4" }
+                "Feste Zeit hinzufügen"
+            }
+        }
+
+        Group { title: "Beim Schließen", hint: "Takt bleibt als kleine Anzeige am Bildschirmrand und stoppt weiter mit. Ein Klick darauf öffnet das Fenster wieder, mit der Maus lässt sie sich verschieben.",
+            label { class: "flex items-center justify-between gap-4",
+                span { class: "text-sm", "Im Hintergrund weiterlaufen" }
+                Switch { label: "Im Hintergrund weiterlaufen", checked: settings.keep_running, onchange: move |on| draft.write().keep_running = on }
+            }
+        }
+
+        if let Some(on) = autostart() {
+            Group { title: "Programmstart",
+                label { class: "flex items-center justify-between gap-4",
+                    span { class: "text-sm", "Takt mit Windows starten" }
+                    Switch { label: "Mit Windows starten", checked: on, onchange: move |on| autostart.set(system::set_autostart(on)) }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn TicketsTab(draft: Signal<Settings>) -> Element {
+    let columns = SYNC.read().columns.clone();
+    let settings = draft.read().clone();
+    // Projekte, die auf dem Board oder in den gestoppten Zeiten vorkommen, jedes mit seiner Farbe
+    let projects: Vec<(String, u8)> = {
+        let (state, log) = (crate::store::STATE.read(), crate::store::LOG.read());
+        let board = state.tickets.iter().map(|ticket| ticket.id.as_str());
+        let tracked = log.entries().iter().map(|entry| entry.work.ticket.as_str());
+        let names: std::collections::BTreeSet<&str> = board.chain(tracked).map(project_of).filter(|project| !project.is_empty()).collect();
+        names.into_iter().map(|project| (project.to_string(), settings.hues.get(project).copied().unwrap_or(0) % HUES)).collect()
+    };
+    rsx! {
+        if !projects.is_empty() {
+            Group { title: "Farben der Projekte", hint: "In dieser Farbe stehen die Tickets eines Projekts im Kalender und in den Listen.",
+                ul { class: "space-y-2.5",
+                    for (project, chosen) in projects {
+                        li { key: "{project}", class: "flex items-center justify-between gap-4",
+                            span { class: "min-w-0 truncate text-sm", "{project}" }
+                            div { role: "radiogroup", aria_label: "Farbe für {project}", class: "flex gap-2.5 pr-1",
+                                for hue in 0..HUES {
+                                    button {
+                                        key: "{hue}",
+                                        r#type: "button",
+                                        role: "radio",
+                                        aria_checked: if chosen == hue { "true" } else { "false" },
+                                        aria_label: HUE_NAMES[usize::from(hue)],
+                                        title: HUE_NAMES[usize::from(hue)],
+                                        class: "{hue_class(hue)} size-6 rounded-full bg-accent transition-transform hover:scale-110",
+                                        class: if chosen == hue { "outline-2 outline-offset-2 outline-ink" },
+                                        onclick: {
+                                            let project = project.clone();
+                                            move |_| {
+                                                draft.write().hues.insert(project.clone(), hue);
+                                            }
+                                        },
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Group { title: "Spalten deines Boards", hint: "Was in „Zuerst“ steht, kommt vor allem anderen dran, sonst zählen Termin und Priorität.",
+            if columns.is_empty() {
+                p { class: "text-sm text-soft", "Die Spalten erscheinen, sobald das Board einmal gelesen wurde." }
+            } else {
+                ul { class: "space-y-2",
+                    for column in columns {
+                        li { key: "{column.name}", class: "flex items-center justify-between gap-4",
+                            span { class: "min-w-0 truncate text-sm", "{column.name}" }
+                            Segmented {
+                                label: "Spalte {column.name}",
+                                options: vec![(ColumnRole::First, "Zuerst"), (ColumnRole::Normal, "Normal"), (ColumnRole::Skip, "Nicht einplanen")],
+                                value: role_of(&column, &settings),
+                                onchange: {
+                                    let name = column.name.clone();
+                                    move |role| {
+                                        draft.write().column_roles.insert(name.clone(), role);
+                                    }
+                                },
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Group { title: "Tickets ohne Schätzung", hint: "So viel Zeit wird angenommen, bis in YouTrack eine Schätzung steht.",
+            Segmented {
+                label: "Annahme ohne Schätzung",
+                options: vec![(30, "30 min"), (60, "1 h"), (120, "2 h"), (240, "4 h")],
+                value: settings.default_estimate,
+                onchange: move |minutes| draft.write().default_estimate = minutes,
+            }
+        }
+
+        Group { title: "Schätzungen lesen", hint: "Takt erkennt das Feld mit der Schätzung von selbst. Trag den Namen nur ein, wenn Schätzungen fehlen.",
+            label { class: "block text-sm",
+                "Name des Schätzfelds"
+                input {
+                    class: merge(INPUT, "mt-1.5 block w-full"),
+                    placeholder: "wird automatisch erkannt, z. B. Schätzung oder Estimation",
+                    spellcheck: "false",
+                    value: "{settings.estimate_field}",
+                    oninput: move |event| draft.write().estimate_field = event.value(),
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn YoutrackTab(draft: Signal<Settings>, typed_key: Signal<String>) -> Element {
+    let sync = SYNC.read();
+    let live = sync.mode == Mode::Live;
+    let stored = use_hook(store::has_key);
+    // Trennen löscht den Schlüssel, und einen neuen gibt es nur in YouTrack. Deshalb fragt der Knopf einmal nach.
+    let mut asking = use_signal(|| false);
+    let settings = draft.read().clone();
+    let board = Board::parse(&settings.board_url).ok();
+    let (for_keys, for_board) = (board.clone(), board.clone());
+    rsx! {
+        Group { title: "Board",
+            input {
+                aria_label: "Adresse des Boards",
+                class: merge(INPUT, "w-full"),
+                spellcheck: "false",
+                placeholder: "https://youtrack.example.com/agiles/12-3/current",
+                value: "{settings.board_url}",
+                oninput: move |event| draft.write().board_url = event.value(),
+            }
+        }
+
+        Group {
+            title: "API-Schlüssel",
+            hint: "Den Schlüssel legst du in YouTrack in deinem Profil unter „Kontosicherheit“ als neues Token an. Takt bewahrt ihn in der Anmeldeinformationsverwaltung von Windows auf und liest damit nur.",
+            input {
+                r#type: "password",
+                aria_label: "API-Schlüssel",
+                class: merge(INPUT, "w-full"),
+                autocomplete: "off",
+                spellcheck: "false",
+                placeholder: if stored { "Gespeichert. Zum Ersetzen einen neuen Schlüssel einfügen" } else { "Schlüssel aus YouTrack einfügen" },
+                value: "{typed_key}",
+                oninput: move |event| typed_key.set(event.value()),
+                onkeydown: move |event| {
+                    if event.key() == Key::Enter {
+                        store::connect(draft.peek().board_url.clone(), typed_key.peek().clone());
+                    }
+                },
+            }
+            if let Some(problem) = &sync.problem {
+                p { role: "alert", class: "mt-2 text-sm text-pretty text-signal-ink", "{problem.detail}" }
+            }
+            div { class: "mt-3 flex flex-wrap gap-2",
+                Button { disabled: sync.busy, onclick: move |_| store::connect(draft.peek().board_url.clone(), typed_key.peek().clone()),
+                    if sync.busy {
+                        Icon { shape: icons::LOADER, class: "size-4 animate-spin" }
+                        "Verbindung wird geprüft"
+                    } else {
+                        Icon { shape: icons::PLUG, class: "size-4" }
+                        if live {
+                            "Neu verbinden"
+                        } else {
+                            "Verbinden"
+                        }
+                    }
+                }
+                Button { disabled: board.is_none(), onclick: move |_| for_keys.iter().for_each(|board| system::open(&board.key_page())),
+                    Icon { shape: icons::KEY, class: "size-4" }
+                    "Schlüssel erstellen"
+                }
+                if live {
+                    Button { disabled: board.is_none(), onclick: move |_| for_board.iter().for_each(|board| system::open(&board.address())),
+                        Icon { shape: icons::EXTERNAL_LINK, class: "size-4" }
+                        "Board ansehen"
+                    }
+                    if asking() {
+                        Button { variant: Variant::Ghost, class: "text-signal-ink", onclick: move |_| store::disconnect(),
+                            Icon { shape: icons::LOG_OUT, class: "size-4" }
+                            "Ja, trennen"
+                        }
+                    } else {
+                        Button { variant: Variant::Ghost, class: "text-soft", onclick: move |_| asking.set(true),
+                            Icon { shape: icons::LOG_OUT, class: "size-4" }
+                            "Trennen"
+                        }
+                    }
+                }
+            }
+            if asking() {
+                p { role: "status", class: "mt-2 text-[13px] text-pretty text-soft",
+                    "Das löscht den Schlüssel von diesem PC und deine eigene Reihenfolge im Plan. Gestoppte Zeiten und Einstellungen bleiben."
+                }
+            }
+        }
+
+        Group { title: "Automatisch aktualisieren", hint: "Beim Start liest Takt das Board immer frisch.",
+            Segmented {
+                label: "Aktualisieren",
+                options: vec![(0, "Nur von Hand"), (5, "5 min"), (15, "15 min"), (30, "30 min"), (60, "1 h")],
+                value: settings.refresh_minutes,
+                onchange: move |minutes| draft.write().refresh_minutes = minutes,
+            }
+        }
+    }
+}

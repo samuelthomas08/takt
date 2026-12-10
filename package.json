@@ -1,0 +1,14 @@
+{
+  "name": "takt-stylesheet",
+  "private": true,
+  "description": "Nur für Entwicklung: erzeugt assets/app.css und steuert die App in test/ui fern. Takt selbst braucht kein Node.js.",
+  "type": "module",
+  "scripts": {
+    "css": "tailwindcss -i assets/tailwind.css -o assets/app.css --minify",
+    "test:ui": "node test/ui/smoke.mjs"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}

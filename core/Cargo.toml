@@ -1,0 +1,17 @@
+[package]
+name = "takt-core"
+description = "Zeiten, Planung und YouTrack, ohne Oberfläche"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default", "win-system-proxy", "gzip"] }
+
+# Nicht selbst benutzt, nur festgehalten: Ab 0.1.31 braucht es beim Bauen ein `dlltool`.
+schannel = "=0.1.30"
