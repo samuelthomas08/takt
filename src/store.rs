@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
-use chrono::{DateTime, Local, NaiveDate, TimeDelta, TimeZone};
+use chrono::{DateTime, Local, NaiveDate, TimeDelta, TimeZone, Timelike};
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use takt_core::demo;
 use takt_core::planner::{Interval, Plan, build_plan};
 use takt_core::time::{clock, duration, moment_of};
 use takt_core::track::{TimeLog, Work};
-use takt_core::types::{Adjust, Column, DayState, Minute, Moment, PlanState, Settings};
+use takt_core::types::{Adjust, Clock, Column, Minute, Moment, PlanState, Settings};
 use takt_core::view::{stopwatch, tracked};
 use takt_core::youtrack::{Board, Client, Problem, ProblemKind, Snapshot};
 
@@ -133,9 +133,9 @@ pub fn moment() -> Moment {
     moment_of(system::now())
 }
 
-pub static STATE: GlobalSignal<PlanState> = Signal::global(|| PlanState::new(Vec::new(), Settings::default(), Adjust::default(), moment()));
-/// Der Plan wird nur neu berechnet, wenn sich seine Grundlagen ändern.
-pub static PLAN: GlobalMemo<Plan> = Memo::global(|| build_plan(&STATE.read()));
+pub static STATE: GlobalSignal<PlanState> = Signal::global(|| PlanState::new(Vec::new(), Settings::default(), Adjust::default()));
+/// Der Plan entsteht neu, wenn sich Tickets, Einstellungen oder die gestoppten Zeiten ändern, und einmal je Minute.
+pub static PLAN: GlobalMemo<Plan> = Memo::global(|| build_plan(&STATE.read(), &clock_of(&LOG.read()), NOW()));
 pub static LOG: GlobalSignal<TimeLog> = Signal::global(TimeLog::default);
 /// Tag und Minute, ändert sich einmal je Minute
 pub static NOW: GlobalSignal<Moment> = Signal::global(moment);
@@ -150,7 +150,7 @@ pub static CUT: GlobalSignal<Option<Cut>> = Signal::global(|| None);
 
 /// Was vor einer Änderung galt
 struct Past {
-    plan: Option<(Adjust, DayState)>,
+    plan: Option<Adjust>,
     log: Option<TimeLog>,
 }
 
@@ -191,7 +191,7 @@ pub fn dismiss_toast() {
     }
 }
 
-fn remember(plan: Option<(Adjust, DayState)>, log: Option<TimeLog>) {
+fn remember(plan: Option<Adjust>, log: Option<TimeLog>) {
     PAST.with_borrow_mut(|past| {
         if past.len() >= 30 {
             past.remove(0);
@@ -200,21 +200,21 @@ fn remember(plan: Option<(Adjust, DayState)>, log: Option<TimeLog>) {
     });
 }
 
-fn plan_now() -> (Adjust, DayState) {
-    let state = STATE.peek();
-    (state.adjust.clone(), state.day.clone())
+fn plan_now() -> Adjust {
+    STATE.peek().adjust.clone()
+}
+
+/// Was der Plan von der Uhr erfährt. Auf die volle Minute gerechnet, damit Blöcke zwischen zwei Minuten nicht springen.
+pub fn clock_of(log: &TimeLog) -> Clock {
+    let time = system::now();
+    log.clock(time.with_second(0).and_then(|time| time.with_nanosecond(0)).unwrap_or(time))
 }
 
 pub fn undo() {
     let Some(last) = PAST.with_borrow_mut(Vec::pop) else { return };
     dismiss_toast();
-    if let Some((adjust, day)) = last.plan {
-        let mut state = STATE.write();
-        state.adjust = adjust;
-        // Über Mitternacht hinweg gilt nur noch die Auswahl, nicht der alte Tagesablauf.
-        if day.date == state.day.date {
-            state.day = day;
-        }
+    if let Some(adjust) = last.plan {
+        STATE.write().adjust = adjust;
     }
     if let Some(log) = last.log {
         *LOG.write() = log;
@@ -272,30 +272,30 @@ pub fn complete(id: &str) {
         LOG.write().stop(time);
         save_log();
     }
-    STATE.write().complete(id, moment_of(time));
+    STATE.write().complete(id, time.date_naive());
     set_now(moment_of(time));
     remember(Some(before), log);
     toast(format!("{id} erledigt"), true);
 }
 
 pub fn reopen(id: &str) {
-    act(format!("{id} wieder offen"), |state, now| state.reopen(id, now));
+    act(format!("{id} wieder offen"), |state, _| state.reopen(id));
 }
 
 pub fn hide(id: &str) {
-    act(format!("{id} wird nicht eingeplant"), |state, now| state.hide(id, now));
+    act(format!("{id} wird nicht eingeplant"), |state, _| state.hide(id));
 }
 
 pub fn unhide(id: &str) {
-    act(format!("{id} wieder eingeplant"), |state, now| state.unhide(id, now));
+    act(format!("{id} wieder eingeplant"), |state, _| state.unhide(id));
 }
 
 pub fn front(id: &str) {
-    act(format!("{id} kommt als Nächstes"), |state, now| state.move_to_front(id, now));
+    act(format!("{id} kommt als Nächstes"), |state, _| state.move_to_front(id));
 }
 
 pub fn unpin(id: &str) {
-    act(format!("{id} wird wieder automatisch geplant"), |state, now| state.unpin(id, now));
+    act(format!("{id} wird wieder automatisch geplant"), |state, _| state.unpin(id));
 }
 
 pub fn pin(id: &str, date: NaiveDate, start: Minute) {
@@ -304,11 +304,8 @@ pub fn pin(id: &str, date: NaiveDate, start: Minute) {
 }
 
 pub fn set_planned(id: &str, minutes: Minute) {
-    act(format!("Planzeit für {id} geändert"), |state, now| state.set_planned(id, minutes, now));
-}
-
-pub fn replan() {
-    act("Ab jetzt neu geplant".into(), |state, now| state.replan(now));
+    let clock = clock_of(&LOG.peek());
+    act(format!("Planzeit für {id} geändert"), |state, _| state.set_planned(id, minutes, &clock));
 }
 
 pub fn save_settings(draft: Settings) {
@@ -319,7 +316,7 @@ pub fn save_settings(draft: Settings) {
         let old = &STATE.peek().settings;
         old.board_url != settings.board_url || old.estimate_field != settings.estimate_field
     };
-    STATE.write().change_settings(settings, moment());
+    STATE.write().settings = settings;
     if reread {
         scan();
     }
@@ -476,16 +473,7 @@ async fn read(board: Board, key: String) -> Result<Snapshot, Problem> {
 
 fn apply(snapshot: Snapshot) {
     let time = system::now();
-    {
-        let mut state = STATE.write();
-        // Beim allerersten Lesen entsteht der Tag gerade erst, danach bleibt Begonnenes stehen.
-        if state.tickets.is_empty() {
-            state.tickets = snapshot.tickets;
-            state.start_day(moment_of(time));
-        } else {
-            state.apply_tickets(snapshot.tickets, moment_of(time));
-        }
-    }
+    STATE.write().tickets = snapshot.tickets;
     settle_hues();
     let mut sync = SYNC.write();
     sync.columns = snapshot.columns;
@@ -577,7 +565,7 @@ fn reset_view() {
 
 fn reset_plan(tickets: Vec<takt_core::types::Ticket>) {
     let settings = STATE.peek().settings.clone();
-    *STATE.write() = PlanState::new(tickets, settings, Adjust::default(), moment());
+    *STATE.write() = PlanState::new(tickets, settings, Adjust::default());
     PAST.with_borrow_mut(Vec::clear);
 }
 
@@ -677,15 +665,11 @@ pub fn boot() {
     let time = system::now();
     let now = moment_of(time);
     let saved = files::load_state().unwrap_or_default();
-    let today = saved.day.filter(|day| day.date == now.date);
-    let same_day = today.is_some();
+    let same_day = saved.day.is_some_and(|day| day.date == now.date);
     {
         let mut state = STATE.write();
         (state.tickets, state.settings, state.adjust) = (saved.tickets, saved.settings, saved.adjust);
-        match today {
-            Some(day) => state.day = day,
-            None => state.start_day(now),
-        }
+        state.start_day(now.date);
     }
     *SYNC.write() = Sync {
         mode: saved.mode,
@@ -739,8 +723,8 @@ fn tick() {
     check_alive(time);
     show_badge();
     if *NOW.peek() != now {
-        if STATE.peek().day.date != now.date {
-            STATE.write().start_day(now);
+        if NOW.peek().date != now.date {
+            STATE.write().start_day(now.date);
             PAST.with_borrow_mut(Vec::clear);
             let view = *VIEW.peek();
             *VIEW.write() = View { cursor: None, done_cursor: None, ..view };
@@ -777,7 +761,7 @@ pub fn snapshot() -> String {
         board_columns: sync.columns.clone(),
         board_name: sync.board_name.clone(),
         adjust: state.adjust.clone(),
-        day: Some(state.day.clone()),
+        day: Some(files::Day { date: moment().date }),
         last_scan: sync.last_scan.map(|time| time.timestamp_millis()),
     };
     serde_json::to_string(&saved).unwrap_or_default()

@@ -137,6 +137,7 @@ pub struct Pin {
 pub struct Planned {
     pub minutes: Minute,
     pub estimate: Option<Minute>,
+    /// Wie viel an dem Ticket schon gearbeitet war, als die Planzeit gesetzt wurde
     pub spent: Minute,
 }
 
@@ -157,34 +158,23 @@ pub struct Adjust {
     pub done: BTreeMap<String, DoneMark>,
 }
 
-/// Zeitblock von heute, der schon begonnen hat und nicht mehr verrutschen soll.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Lock {
-    pub id: String,
-    pub start: Minute,
-    pub end: Minute,
-    pub done: bool,
-    /// Zählt die Zeit auf den Aufwand des Tickets an?
-    pub counts: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DayState {
-    pub date: NaiveDate,
-    /// Ab dieser Minute wird frei geplant.
-    pub from: Minute,
-    pub locked: Vec<Lock>,
-    /// Erfasste Zeit je Ticket, als der Tag geplant wurde
-    pub spent: BTreeMap<String, Minute>,
-}
-
-/// Alles, woraus der Plan entsteht
+/// Alles, woraus der Plan entsteht, bis auf die Uhr
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlanState {
     pub tickets: Vec<Ticket>,
     pub settings: Settings,
     pub adjust: Adjust,
-    pub day: DayState,
+}
+
+/// Was die Uhr dem Plan sagt: wie viel in Takt schon gestoppt ist und woran gerade gearbeitet wird
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Clock {
+    /// In Takt gestoppte Minuten je Ticket über alle Tage, die laufende Uhr eingerechnet
+    pub tracked: BTreeMap<String, Minute>,
+    /// Das Ticket, auf dem die Uhr läuft, und seit wann. Arbeit ohne Ticket steht hier nicht.
+    pub running: Option<(String, Moment)>,
+    /// Das Ticket, an dem zuletzt gestoppt wurde. Steht die Uhr, geht es damit weiter.
+    pub latest: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

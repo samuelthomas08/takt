@@ -1,7 +1,5 @@
 //! Die Seite „Gemacht“ links: die laufende Uhr, was gestoppt wurde, und woran es weitergehen kann.
 
-use std::collections::HashSet;
-
 use chrono::{DateTime, Local};
 use dioxus::prelude::*;
 use takt_core::fields::ticket_role;
@@ -26,8 +24,8 @@ pub fn Side() -> Element {
     }
 }
 
-/// Die laufende Uhr. Steht sie, zeigt die Karte, was heute zusammengekommen ist.
-fn Clock() -> Element {
+/// Die laufende Uhr, auf beiden Seiten dieselbe Karte. Steht sie, zeigt die Karte hier, was heute zusammengekommen ist.
+pub fn Clock() -> Element {
     let now = NOW();
     let (state, log) = (STATE.read(), LOG.read());
     let Some(running) = log.running() else {
@@ -312,7 +310,7 @@ fn Launcher() -> Element {
     let open = state.tickets.iter().filter(|ticket| !is_closed(ticket, &state.settings) && !state.adjust.done.contains_key(&ticket.id));
     // Dieselbe Reihenfolge wie im Plan: Wichtiges und Fälliges zuerst, zusammengefasst nach Spalte.
     let mut groups: Vec<(String, Vec<Ticket>)> = Vec::new();
-    for ticket in sort_tickets(open, &state, &HashSet::new()) {
+    for ticket in sort_tickets(open, &state, &store::clock_of(&log), NOW.peek().date) {
         let column = ticket.column.clone().unwrap_or_else(|| "Ohne Spalte".to_string());
         match groups.iter_mut().find(|(name, _)| *name == column) {
             Some((_, tickets)) => tickets.push(ticket.clone()),

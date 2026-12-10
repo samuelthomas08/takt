@@ -57,6 +57,20 @@ const WORK: &[(&str, Minute)] = &[
     ("WEB-405", 60),
 ];
 
+/// Womit die Tage davor verbracht wurden: Tickets, die längst erledigt und vom Board verschwunden sind.
+const EARLIER: &[(&str, &str, Minute)] = &[
+    ("WEB-361", "Passwort per E-Mail zurücksetzen", 85),
+    ("", "Daily", 15),
+    ("APP-58", "Dunkles Design für die Einstellungen", 110),
+    ("WEB-370", "Rechnung als PDF herunterladen", 70),
+    ("OPS-21", "Protokolle nach 30 Tagen löschen", 45),
+    ("", "Code-Review", 30),
+    ("APP-49", "Anmeldung mit Fingerabdruck", 95),
+    ("WEB-352", "Tabellen auf dem Handy lesbar machen", 60),
+    ("OPS-18", "Überwachung für die Warteschlange", 75),
+    ("WEB-344", "Sortierung in der Bestellliste merken", 50),
+];
+
 fn work(name: &str) -> Work {
     match TICKETS.iter().find(|row| row.0 == name) {
         Some(row) => Work::new(row.0, row.1),
@@ -65,22 +79,26 @@ fn work(name: &str) -> Work {
 }
 
 /// Füllt die Arbeitszeit eines Tages der Reihe nach. Was um `until` noch läuft, kommt als Zweites zurück.
-fn fill(date: NaiveDate, settings: &Settings, until: Minute, shift: usize) -> (Vec<Entry>, Option<(Work, Minute)>) {
+fn fill(
+    date: NaiveDate,
+    settings: &Settings,
+    until: Minute,
+    mut pieces: impl Iterator<Item = (Work, Minute)>,
+) -> (Vec<Entry>, Option<(Work, Minute)>) {
     let pause = settings.fixed.iter().map(|f| Interval::new(f.start, f.end));
     let free = pause.fold(vec![Interval::new(settings.work_start, settings.work_end.min(until))], subtract);
-    let mut pieces = WORK.iter().cycle().skip(shift);
     let mut entries = Vec::new();
     let mut open = None;
     for slot in free {
         let mut start = slot.start;
         while start < slot.end {
-            let (name, minutes) = pieces.next().copied().unwrap_or(WORK[0]);
+            let Some((work, minutes)) = pieces.next() else { return (entries, open) };
             let end = (start + minutes).min(slot.end);
             // Wer an der Grenze noch nicht fertig war, arbeitet gerade daran.
             if end == until && start + minutes > until {
-                open = Some((work(name), start));
+                open = Some((work, start));
             } else {
-                entries.push(Entry { id: 0, date, start, end, work: work(name) });
+                entries.push(Entry { id: 0, date, start, end, work });
             }
             start = end;
         }
@@ -92,8 +110,11 @@ fn fill(date: NaiveDate, settings: &Settings, until: Minute, shift: usize) -> (V
 pub fn log(now: DateTime<Local>, settings: &Settings) -> TimeLog {
     let today = moment_of(now);
     let past = (1..=9).map(|back| add_days(today.date, -back)).filter(|date| is_workday(*date, settings));
-    let mut entries: Vec<Entry> = past.take(6).enumerate().flat_map(|(i, date)| fill(date, settings, 24 * 60, i * 2 + 1).0).collect();
-    let (mut done, open) = if is_workday(today.date, settings) { fill(today.date, settings, today.minute, 0) } else { Default::default() };
+    let earlier = |shift: usize| EARLIER.iter().cycle().skip(shift).map(|&(ticket, title, minutes)| (Work::new(ticket, title), minutes));
+    let mut entries: Vec<Entry> = past.take(6).enumerate().flat_map(|(i, date)| fill(date, settings, 24 * 60, earlier(i * 3)).0).collect();
+    let planned = WORK.iter().cycle().map(|&(name, minutes)| (work(name), minutes));
+    let (mut done, open) =
+        if is_workday(today.date, settings) { fill(today.date, settings, today.minute, planned) } else { Default::default() };
     entries.append(&mut done);
     let running = open.map(|(work, start)| Running { work, since: now - TimeDelta::minutes(i64::from(today.minute - start)) });
     TimeLog::new(entries, running)

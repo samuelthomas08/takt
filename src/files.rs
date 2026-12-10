@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::{fs, io};
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, NaiveDate};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use takt_core::track::{Entry, Running, TimeLog};
-use takt_core::types::{Adjust, Column, DayState, Settings, Ticket};
+use takt_core::types::{Adjust, Column, Settings, Ticket};
 use takt_core::youtrack::Board;
 
 use crate::store::{Face, Mode, Span};
@@ -36,6 +36,12 @@ fn write(name: &str, text: &str) -> io::Result<()> {
 
 const STATE: &str = "state.json";
 
+/// Der Tag, an dem zuletzt gespeichert wurde. Frühere Fassungen legten hier auch den Tagesablauf ab.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Day {
+    pub date: NaiveDate,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Saved {
@@ -48,7 +54,7 @@ pub struct Saved {
     pub board_columns: Vec<Column>,
     pub board_name: String,
     pub adjust: Adjust,
-    pub day: Option<DayState>,
+    pub day: Option<Day>,
     /// Millisekunden seit 1970
     pub last_scan: Option<i64>,
 }

@@ -1,11 +1,13 @@
 //! Die Done-Liste: gestoppte Zeit. Es läuft höchstens eine Uhr, und Einträge überschneiden sich nie.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Local, NaiveDate, TimeDelta};
 use serde::{Deserialize, Serialize};
 
 use crate::planner::{Interval, subtract};
 use crate::time::{add_days, moment_of};
-use crate::types::{Minute, Moment};
+use crate::types::{Clock, Minute, Moment};
 
 const DAY_END: Minute = 24 * 60;
 /// Kürzeres war ein Fehlgriff und wird nicht gespeichert.
@@ -313,6 +315,21 @@ impl TimeLog {
             }
         }
         blocks
+    }
+
+    /// Was der Plan von der Uhr wissen muss: gestoppte Zeit je Ticket über alle Tage und das laufende Ticket.
+    pub fn clock(&self, now: DateTime<Local>) -> Clock {
+        let mut tracked: BTreeMap<String, Minute> = BTreeMap::new();
+        for entry in self.entries.iter().filter(|e| !e.work.ticket.is_empty()) {
+            *tracked.entry(entry.work.ticket.clone()).or_default() += entry.end - entry.start;
+        }
+        let running = self.running.as_ref().filter(|r| !r.work.ticket.is_empty()).map(|r| {
+            *tracked.entry(r.work.ticket.clone()).or_default() += (now - r.since).num_minutes().max(0) as Minute;
+            (r.work.ticket.clone(), moment_of(r.since))
+        });
+        let with_ticket = self.entries.iter().filter(|e| !e.work.ticket.is_empty());
+        let latest = with_ticket.max_by_key(|e| (e.date, e.end)).map(|e| e.work.ticket.clone());
+        Clock { tracked, running, latest }
     }
 
     /// Gestoppte Zeit an einem Ticket über alle Tage

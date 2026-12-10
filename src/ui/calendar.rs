@@ -257,7 +257,7 @@ pub fn Timeline(dates: Vec<NaiveDate>, week: bool) -> Element {
     let end = segments().map(|segment| segment.end).fold(state.settings.work_end, Minute::max);
     let scale = Scale::new(start, end, height());
     let shows_today = dates.contains(&now.date) && scale.covers(now.minute);
-    let running = segments().any(|s| s.date == now.date && !s.done && s.start <= now.minute && s.end > now.minute);
+    let running = segments().any(|s| s.running && s.date == now.date && s.start <= now.minute && s.end > now.minute);
     let title_of = |id: &str| state.tickets.iter().find(|ticket| ticket.id == id).map(|ticket| ticket.title.clone()).unwrap_or_default();
 
     let hold = HOLD();
@@ -265,7 +265,8 @@ pub fn Timeline(dates: Vec<NaiveDate>, week: bool) -> Element {
     let side = if week { PopSide::Right } else { PopSide::Bottom };
     // Beginnt erst nach ein paar Pixeln, damit ein Klick ein Klick bleibt.
     let grab = use_callback(move |(event, segment, kind): (PointerEvent, Segment, Kind)| {
-        if event.trigger_button() != Some(MouseButton::Primary) || segment.done {
+        // Das Ticket der laufenden Uhr bleibt, wo es ist. Nur seine Dauer lässt sich ziehen.
+        if event.trigger_button() != Some(MouseButton::Primary) || (segment.running && kind == Kind::Move) {
             return;
         }
         event.stop_propagation();
@@ -313,7 +314,7 @@ pub fn Timeline(dates: Vec<NaiveDate>, week: bool) -> Element {
                         }
                         for segment in day.segments.iter() {
                             Block {
-                                key: "{segment.key}{segment.done}",
+                                key: "{segment.key}",
                                 segment: segment.clone(),
                                 week,
                                 top: scale.y(segment.start),
@@ -372,14 +373,12 @@ fn Block(
     let (state, plan) = (STATE.read(), PLAN.read());
     let Some(ticket) = state.tickets.iter().find(|ticket| ticket.id == segment.id) else { return rsx! {} };
     let effort = plan.effort.get(&segment.id);
-    let done = segment.done;
 
-    let today = segment.date == now.date;
-    let running = today && !done && segment.start <= now.minute && segment.end > now.minute;
-    let missed = today && !done && segment.end <= now.minute;
-    let guess = effort.is_some_and(|effort| effort.source == Source::Default) && !done;
+    // Hervorgehoben ist nur, woran die Uhr gerade läuft. Ohne Uhr ist der Plan ein Vorschlag ab jetzt.
+    let running = segment.running && segment.date == now.date && segment.start <= now.minute && segment.end > now.minute;
+    let guess = effort.is_some_and(|effort| effort.source == Source::Default);
     let over = effort.is_some_and(|effort| effort.over);
-    let due = ticket.due.filter(|_| !done).map(|due| due_label(due, now.date));
+    let due = ticket.due.map(|due| due_label(due, now.date));
     let inner = height - 2.0;
     let one_line = inner < 48.0;
     let quiet = if running { "text-white/80" } else { "text-soft" };
@@ -397,7 +396,7 @@ fn Block(
                 Key::ArrowDown => SNAP,
                 _ => return,
             };
-            if event.modifiers().alt() && !segment.done {
+            if event.modifiers().alt() && !segment.running {
                 event.prevent_default();
                 store::pin(&segment.id, segment.date, segment.start + by);
             }
@@ -407,7 +406,7 @@ fn Block(
         let segment = segment.clone();
         move |event: PointerEvent| ongrab.call((event, segment.clone(), kind))
     };
-    let label = format!("{}, {}, {times}{}", ticket.id, ticket.title, if done { ", erledigt" } else { "" });
+    let label = format!("{}, {}, {times}{}", ticket.id, ticket.title, if running { ", die Uhr läuft" } else { "" });
 
     rsx! {
         div {
@@ -417,8 +416,7 @@ fn Block(
             class: if week { "inset-x-1" } else { "inset-x-0" },
             class: if held { "held" },
             class: if faded { "opacity-35" },
-            class: if done { "border border-line bg-bg" },
-            class: if !done && !running && !guess { "bg-tint hover:bg-tint-hover" },
+            class: if !running && !guess { "bg-tint hover:bg-tint-hover" },
             class: if guess && !running { "border border-dashed border-accent/55 bg-tint/45 hover:bg-tint" },
             class: if running { "beam bg-accent text-white" },
             class: "{super::hue(&ticket.id)}",
@@ -462,17 +460,15 @@ fn Block(
                 if !week && inner >= 24.0 {
                     button {
                         r#type: "button",
-                        aria_label: if done { "{id} wieder öffnen" } else { "{id} erledigt" },
+                        aria_label: "{id} erledigt",
                         class: "pointer-events-auto grid size-5 shrink-0 place-items-center rounded-full border-[1.5px] transition active:scale-90",
-                        class: if done { "border-transparent bg-ink/12" },
-                        class: if !done && running { "border-white/70 hover:bg-white/25" },
-                        class: if !done && !running { "border-accent-ink/50 hover:bg-accent/15" },
+                        class: if running { "border-white/70 hover:bg-white/25" } else { "border-accent-ink/50 hover:bg-accent/15" },
                         onpointerdown: move |event| event.stop_propagation(),
                         onclick: {
                             let id = id.clone();
-                            move |_| if done { store::reopen(&id) } else { store::complete(&id) }
+                            move |_| store::complete(&id)
                         },
-                        Icon { shape: icons::CHECK, class: if done { "size-3" } else { "size-3 opacity-0 group-hover:opacity-100" }, stroke: 3.0 }
+                        Icon { shape: icons::CHECK, class: "size-3 opacity-0 group-hover:opacity-100", stroke: 3.0 }
                     }
                 }
 
@@ -481,7 +477,6 @@ fn Block(
                         class: "font-medium",
                         class: if week && !one_line { "line-clamp-(--lines) break-words hyphens-auto" } else { "truncate" },
                         class: if week { "text-[13px]" } else { "leading-5" },
-                        class: if done { "text-soft line-through" },
                         style: "--lines: {((inner - 38.0) / 20.0).floor().max(1.0)}",
                         "{ticket.title}"
                     }
@@ -490,16 +485,14 @@ fn Block(
                             class: "flex items-center gap-2 text-[13px] leading-5 whitespace-nowrap {quiet}",
                             class: if one_line { "shrink-0" } else { "min-w-0" },
                             span { class: "truncate", "{ticket.id}" }
-                            if !done {
-                                Priority {
-                                    value: ticket.priority.clone(),
-                                    class: match (running, week) {
-                                        (true, true) => "[&_svg]:text-white @max-[120px]:hidden",
-                                        (true, false) => "[&_svg]:text-white",
-                                        (false, true) => "@max-[120px]:hidden",
-                                        (false, false) => "",
-                                    },
-                                }
+                            Priority {
+                                value: ticket.priority.clone(),
+                                class: match (running, week) {
+                                    (true, true) => "[&_svg]:text-white @max-[120px]:hidden",
+                                    (true, false) => "[&_svg]:text-white",
+                                    (false, true) => "@max-[120px]:hidden",
+                                    (false, false) => "",
+                                },
                             }
                             if let Some((text, urgent)) = due.as_ref().filter(|_| !week) {
                                 span { class: if *urgent && !running { "font-medium text-signal-ink" }, "{text}" }
@@ -523,14 +516,6 @@ fn Block(
                 div {
                     class: "flex shrink-0 gap-2.5 text-[13px] leading-5 tabular-nums empty:hidden {quiet}",
                     class: if one_line { "items-center" } else { "items-start" },
-                    if missed {
-                        span { class: "inline-flex h-5 items-center gap-1 font-medium text-signal-ink",
-                            Icon { shape: icons::CIRCLE_ALERT, class: "size-4" }
-                            if !week {
-                                "noch offen"
-                            }
-                        }
-                    }
                     if segment.pinned {
                         Icon { shape: icons::PIN, class: if one_line { "size-4" } else { "mt-0.5 size-4" } }
                     }
@@ -540,7 +525,7 @@ fn Block(
                 }
             }
 
-            if !done && segment.part == segment.parts && inner >= 24.0 {
+            if segment.part == segment.parts && inner >= 24.0 {
                 div {
                     class: "absolute inset-x-0 bottom-0 flex h-2 cursor-ns-resize justify-center opacity-0 group-hover:opacity-100",
                     title: "Dauer ändern (bis {clock(segment.end)}, {weekday_name(segment.date)})",

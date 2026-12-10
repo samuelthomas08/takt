@@ -1,19 +1,19 @@
-//! Die Seite „Geplant“ links: was jetzt dran ist und was danach kommt.
+//! Die Seite „Geplant“ links: woran die Uhr läuft oder womit es weitergeht, und was danach kommt.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
-use takt_core::day::left_over;
-use takt_core::planner::{Segment, Source, is_closed};
+use takt_core::planner::{Source, is_closed};
 use takt_core::time::{clock, duration, relative_day};
-use takt_core::types::{Minute, Moment};
-use takt_core::view::{Current, QueueRow, Quiet, countdown, current_of, due_label, queue_of};
+use takt_core::track::Work;
+use takt_core::types::Minute;
+use takt_core::view::{QueueRow, countdown, due_label, next_of, queue_of};
 
 use super::icons;
 use super::parts::{Button, Icon, Priority, Rolling, Variant};
-use crate::store::{self, NOW, PLAN, Pop, PopSide, SELECTED, STATE, Selected};
+use crate::store::{self, LOG, NOW, PLAN, Pop, PopSide, SELECTED, STATE, Selected};
 use crate::system;
 
 /// Höhe einer Zeile der Liste und des Kopfs über jeder Gruppe, um das Gleiten zu berechnen
@@ -28,156 +28,76 @@ pub fn upper(text: &str) -> String {
 pub fn Side() -> Element {
     rsx! {
         NowCard {}
-        LeftOver {}
         Queue {}
     }
 }
 
+/// Läuft die Uhr, steht hier dieselbe Karte wie auf der Seite „Gemacht“. Sonst: womit es weitergeht, zum Starten.
 fn NowCard() -> Element {
-    let now = NOW();
-    let (state, plan) = (STATE.read(), PLAN.read());
-    let (current, next) = current_of(&plan, now, &state.settings);
-    let title_of = |id: &str| state.tickets.iter().find(|ticket| ticket.id == id).map_or(id.to_string(), |ticket| ticket.title.clone());
-
-    if let Current::Ticket(segment) = &current {
-        let (left, unit) = countdown(segment.end - now.minute);
-        let progress = f64::from(now.minute - segment.start) / f64::from(segment.end - segment.start) * 100.0;
-        let url = store::ticket_url(&segment.id);
-        let (id, done) = (segment.id.clone(), segment.id.clone());
+    if LOG.read().running().is_some() {
         return rsx! {
-            // Als Liste mit Schlüssel, damit die Karte bei jedem neuen Ticket neu erscheint
-            for id in [id] {
-                section {
-                    key: "{id}",
-                    aria_label: "Aktuelles Ticket",
-                    class: "card-in beam relative overflow-hidden rounded-[22px] bg-linear-to-b from-accent to-accent-deep p-5 text-white",
-                    class: "{super::hue(&id)}",
-                    div { class: "dots absolute inset-0 opacity-25 mask-[linear-gradient(215deg,#000,transparent_52%)]", aria_hidden: "true" }
-                    div { class: "relative",
-                        div { class: "flex justify-between text-sm font-medium text-white/85",
-                            span { "Jetzt" }
-                            span { class: "tabular-nums", "bis {clock(segment.end)}" }
-                        }
-                        div { class: "mt-1 flex items-baseline gap-1.5",
-                            Rolling { text: left.clone(), class: "text-[76px] leading-none font-light tracking-[-0.05em]" }
-                            span { class: "text-lg text-white/85", "{unit}" }
-                        }
-                        div { class: "mt-3 h-1.5 overflow-hidden rounded-full bg-white/25",
-                            div { class: "h-full rounded-full bg-white transition-[width] duration-600 ease-out", style: "width: {progress:.2}%" }
-                        }
-                        h2 { class: "selectable mt-4 line-clamp-3 text-[17px]/[1.35] font-semibold text-balance", "{title_of(&id)}" }
-                        div { class: "mt-4 flex gap-2",
-                            Button {
-                                variant: Variant::OnAccent,
-                                class: "flex-1",
-                                onclick: {
-                                    let done = done.clone();
-                                    move |_| store::complete(&done)
-                                },
-                                Icon { shape: icons::CHECK, class: "size-4", stroke: 2.6 }
-                                "Erledigt"
-                            }
-                            Button {
-                                variant: Variant::OnAccentGhost,
-                                disabled: url.is_none(),
-                                label: "{id} in YouTrack öffnen",
-                                onclick: {
-                                    let url = url.clone();
-                                    move |_| url.iter().for_each(|url| system::open(url))
-                                },
-                                "{id}"
-                                Icon { shape: icons::ARROW_UP_RIGHT, class: "size-4" }
-                            }
-                        }
-                    }
-                }
-            }
+            super::done::Clock {}
         };
     }
-
-    let (label, value, unit, text) = quiet_card(&current, next.as_ref(), now, title_of);
-    rsx! {
-        section { aria_label: "Gerade", class: "rounded-[22px] border border-line bg-card p-5",
-            p { class: "text-sm font-medium text-soft", "{label}" }
-            if !value.is_empty() {
-                div { class: "mt-1 flex items-baseline gap-1.5",
-                    Rolling { text: value, class: "text-[56px] leading-none font-light tracking-[-0.05em]" }
-                    if !unit.is_empty() {
-                        span { class: "text-lg text-soft", "{unit}" }
-                    }
-                }
+    let now = NOW();
+    let (state, plan) = (STATE.read(), PLAN.read());
+    let next = next_of(&plan).and_then(|next| Some((next, state.tickets.iter().find(|ticket| ticket.id == next.id)?)));
+    let Some((next, ticket)) = next else {
+        return rsx! {
+            section { aria_label: "Als Nächstes", class: "rounded-[22px] border border-line bg-card p-5",
+                p { class: "text-sm font-medium text-soft", "Als Nächstes" }
+                p { class: "mt-3 text-[15px] text-pretty", "Es ist kein offenes Ticket eingeplant." }
             }
-            p { class: "mt-3 line-clamp-3 text-[15px] text-pretty", "{text}" }
-        }
-    }
-}
-
-/// Text für alle Momente, in denen kein Ticket läuft: Überschrift, große Zahl, Einheit, Satz darunter
-fn quiet_card(
-    current: &Current,
-    next: Option<&Segment>,
-    now: Moment,
-    title_of: impl Fn(&str) -> String,
-) -> (String, String, &'static str, String) {
-    let then = next.map(|next| title_of(&next.id));
-    if let Current::Fixed(slot) = current {
-        let (left, unit) = countdown(slot.end - now.minute);
-        let text = then.map_or("Danach ist nichts mehr eingeplant.".into(), |then| format!("Danach: {then}"));
-        return (slot.title.clone(), left, unit, text);
-    }
-    let (Some(next), Some(then)) = (next, then) else {
-        return (quiet_label(current).into(), String::new(), "", "Es ist kein offenes Ticket eingeplant.".into());
+        };
     };
-    if next.date == now.date {
-        let (left, unit) = countdown(next.start - now.minute);
-        let label = if matches!(current, Current::Quiet(Quiet::Before)) { "Los geht es in" } else { "Frei, weiter in" };
-        return (label.into(), left, unit, then);
-    }
-    (quiet_label(current).into(), clock(next.start), "", format!("{} zuerst: {then}", upper(&relative_day(next.date, now.date))))
-}
-
-fn quiet_label(current: &Current) -> &'static str {
-    match current {
-        Current::Quiet(Quiet::Over) => "Feierabend",
-        Current::Quiet(Quiet::Off) => "Heute ist frei",
-        _ => "Nichts mehr für heute",
-    }
-}
-
-/// Hinweis, wenn die Zeit eines Tickets um ist und es noch offen ist
-fn LeftOver() -> Element {
-    let open = left_over(&PLAN.read(), NOW());
-    // Beim Zuklappen bleibt der letzte Text stehen, bis nichts mehr davon zu sehen ist.
-    let last = use_hook(|| Rc::new(RefCell::new(Vec::<String>::new())));
-    if !open.is_empty() {
-        last.replace(open.clone());
-    }
-    let shown = last.borrow().clone();
-    let text = match shown.as_slice() {
-        [one] => format!("Die Zeit für {one} ist um, das Ticket ist noch offen."),
-        many => format!("Die Zeit für {} Tickets ist um, sie sind noch offen: {}.", many.len(), many.join(", ")),
+    let (value, unit) = countdown(plan.effort.get(&next.id).map_or(next.end - next.start, |effort| effort.minutes));
+    // Leer, wenn es sofort losgehen kann: Dann sagt der Knopf schon alles.
+    let when = if next.date != now.date {
+        format!("{}, {}", relative_day(next.date, now.date), clock(next.start))
+    } else if next.start > now.minute {
+        format!("ab {}", clock(next.start))
+    } else {
+        String::new()
     };
+    let url = store::ticket_url(&next.id);
+    let work = Work::new(&ticket.id, &ticket.title);
     rsx! {
-        section { class: "fold", class: if !open.is_empty() { "open" }, inert: if open.is_empty() { "true" },
-            div {
-                div { class: "mt-3 rounded-2xl bg-signal-tint p-4",
-                    p { class: "text-sm text-pretty", "{text}" }
-                    div { class: "mt-3 flex flex-wrap gap-1",
-                        Button { class: "h-8 px-3", onclick: move |_| store::replan(),
-                            Icon { shape: icons::ROTATE_CCW, class: "size-4" }
-                            "Neu planen"
-                        }
-                        if let [one] = shown.as_slice() {
-                            Button {
-                                variant: Variant::Ghost,
-                                class: "h-8 px-3",
-                                onclick: {
-                                    let one = one.clone();
-                                    move |_| store::complete(&one)
-                                },
-                                "Ist erledigt"
-                            }
-                        }
+        // Als Liste mit Schlüssel, damit die Karte bei jedem neuen Ticket neu erscheint
+        for id in [next.id.clone()] {
+            section {
+                key: "{id}",
+                aria_label: "Als Nächstes",
+                class: "card-in rounded-[22px] border border-line bg-card p-5",
+                class: "{super::hue(&id)}",
+                div { class: "flex justify-between text-sm font-medium text-soft",
+                    span { "Als Nächstes" }
+                    span { class: "tabular-nums", "{when}" }
+                }
+                div { class: "mt-1 flex items-baseline gap-1.5",
+                    Rolling { text: value.clone(), class: "text-[56px] leading-none font-light tracking-[-0.05em]" }
+                    span { class: "text-lg text-soft", "{unit} eingeplant" }
+                }
+                h2 { class: "selectable mt-3 line-clamp-3 text-[17px]/[1.35] font-semibold text-balance", "{ticket.title}" }
+                div { class: "mt-4 flex gap-2",
+                    Button {
+                        variant: Variant::Primary,
+                        class: "flex-1",
+                        onclick: {
+                            let work = work.clone();
+                            move |_| store::start(work.clone())
+                        },
+                        Icon { shape: icons::PLAY, class: "size-4 fill-current", stroke: 1.5 }
+                        "Uhr starten"
+                    }
+                    Button {
+                        disabled: url.is_none(),
+                        label: "{id} in YouTrack öffnen",
+                        onclick: {
+                            let url = url.clone();
+                            move |_| url.iter().for_each(|url| system::open(url))
+                        },
+                        "{id}"
+                        Icon { shape: icons::ARROW_UP_RIGHT, class: "size-4" }
                     }
                 }
             }
@@ -191,7 +111,9 @@ type Slide = (f64, bool);
 fn Queue() -> Element {
     let now = NOW();
     let (state, plan) = (STATE.read(), PLAN.read());
-    let groups = queue_of(&plan, now);
+    // Ohne laufende Uhr steht das erste Ticket schon oben in der Karte.
+    let shown = next_of(&plan).filter(|_| LOG.read().running().is_none()).map(|next| next.id.clone());
+    let groups = queue_of(&plan, shown.as_deref());
     let guesses = plan.effort.values().filter(|effort| effort.source == Source::Default).count();
     let on_board = |id: &&String| state.tickets.iter().any(|ticket| ticket.id == **id && !is_closed(ticket, &state.settings));
 

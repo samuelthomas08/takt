@@ -105,7 +105,7 @@ fn Ticket(id: String) -> Element {
     };
     let plans = VIEW().face == Face::Plan;
     // „1 Tag“ ist so lang wie ein Arbeitstag ohne Pausen.
-    let day = plan.days.iter().find(|day| day.workday).map_or(480, |day| day.capacity);
+    let day = plan.days.iter().skip(1).find(|day| day.workday).map_or(480, |day| day.capacity);
     let act = |action: fn(&str)| {
         let id = id.clone();
         move |_: MouseEvent| {
@@ -156,8 +156,7 @@ fn Ticket(id: String) -> Element {
                     span { class: if *urgent { "font-medium text-signal-ink" }, "{text}" }
                 }
             }
-            // Die Seite „Geplant“ bleibt, wie sie war. Gestopptes gehört zur Seite „Gemacht“.
-            if tracked > 0 && !plans {
+            if tracked > 0 {
                 Fact { name: "Von dir gestoppt", "{duration(tracked)}" }
             }
         }
@@ -192,7 +191,7 @@ fn Ticket(id: String) -> Element {
                     } else if effort.source == Source::Local {
                         "Von dir gesetzt. Gilt, bis sich die Schätzung in YouTrack ändert."
                     } else {
-                        "Schätzung abzüglich der erfassten Zeit."
+                        "Schätzung abzüglich dessen, was erfasst oder gestoppt ist."
                     }
                 }
             }
@@ -205,7 +204,8 @@ fn Ticket(id: String) -> Element {
                     "Wieder öffnen"
                 }
             } else if plans {
-                Button { variant: Variant::Primary, onclick: act(store::complete),
+                ClockButton { work: work.clone(), running: clock_on }
+                Button { onclick: act(store::complete),
                     Icon { shape: icons::CHECK, class: "size-4", stroke: 2.5 }
                     "Erledigt"
                 }
@@ -219,37 +219,45 @@ fn Ticket(id: String) -> Element {
                         "Zeit lösen"
                     }
                 }
-                Button { variant: Variant::Ghost, class: if pinned { "text-soft" } else { "col-span-2 text-soft" }, onclick: act(store::hide),
+                Button { variant: Variant::Ghost, class: if pinned { "col-span-2 text-soft" } else { "text-soft" }, onclick: act(store::hide),
                     Icon { shape: icons::EYE_OFF, class: "size-4" }
                     "Nicht einplanen"
                 }
             } else {
-                // Auf der Seite „Gemacht“ geht es um die Uhr, nicht um den Plan.
-                if clock_on {
-                    Button {
-                        variant: Variant::Primary,
-                        onclick: move |_| {
-                            store::close_pop();
-                            store::pause();
-                        },
-                        Icon { shape: icons::PAUSE, class: "size-4" }
-                        "Pause"
-                    }
-                } else {
-                    Button {
-                        variant: Variant::Primary,
-                        onclick: move |_| {
-                            store::close_pop();
-                            store::start(work.clone());
-                        },
-                        Icon { shape: icons::PLAY, class: "size-4" }
-                        "Uhr starten"
-                    }
-                }
+                // Auf der Seite „Gemacht“ geht es nur um die Uhr, nicht um den Plan.
+                ClockButton { work: work.clone(), running: clock_on }
                 Button { onclick: act(store::complete),
                     Icon { shape: icons::CHECK, class: "size-4", stroke: 2.5 }
                     "Erledigt"
                 }
+            }
+        }
+    }
+}
+
+/// Startet die Uhr für das Ticket oder hält sie an, wenn sie schon dafür läuft.
+#[component]
+fn ClockButton(work: Work, running: bool) -> Element {
+    rsx! {
+        if running {
+            Button {
+                variant: Variant::Primary,
+                onclick: move |_| {
+                    store::close_pop();
+                    store::pause();
+                },
+                Icon { shape: icons::PAUSE, class: "size-4" }
+                "Pause"
+            }
+        } else {
+            Button {
+                variant: Variant::Primary,
+                onclick: move |_| {
+                    store::close_pop();
+                    store::start(work.clone());
+                },
+                Icon { shape: icons::PLAY, class: "size-4" }
+                "Uhr starten"
             }
         }
     }

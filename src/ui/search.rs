@@ -17,7 +17,6 @@ use crate::system;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Command {
-    Replan,
     Undo,
     Refresh,
     Board,
@@ -30,7 +29,6 @@ enum Command {
 impl Command {
     fn run(self) {
         match self {
-            Command::Replan => store::replan(),
             Command::Undo => store::undo(),
             Command::Refresh => store::scan(),
             Command::Board => show_board(),
@@ -176,7 +174,6 @@ fn items(pick: Option<Pick>, commands: bool, query: &str) -> Vec<Item> {
             (None, Some(latest)) => command(Command::Clock, icons::PLAY, &format!("Weitermachen mit {}", latest.work.label()), "P"),
             (None, None) => {}
         }
-        command(Command::Replan, icons::ROTATE_CCW, "Ab jetzt neu planen", "");
         command(Command::Undo, icons::UNDO, "Rückgängig", "Strg Z");
         if live {
             command(Command::Refresh, icons::REFRESH, "Aktualisieren", "Strg R");

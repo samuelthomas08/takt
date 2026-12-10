@@ -18,7 +18,7 @@
 
 - **Mitstoppen statt planen.** Ein Klick oder Strg+K startet die Uhr auf einem Ticket. Im Kalender steht danach, was du wirklich gemacht hast.
 - **Nachtragen und ändern mit der Maus.** Blöcke ziehen, verlängern, umhängen. Jede Änderung nimmt Strg+Z zurück.
-- **Tagesplan aus dem Board.** Takt verteilt die offenen Tickets nach Termin, Priorität und Schätzung auf deine Arbeitszeit.
+- **Tagesplan aus dem Board.** Takt verteilt die offenen Tickets nach Termin, Priorität und Schätzung auf deine Arbeitszeit. Der Plan folgt der Uhr: Das laufende Ticket steht vorn, gestoppte Zeit ist sofort abgezogen.
 - **Kleine Anzeige am Bildschirm.** Ist das Fenster zu, zeigt eine schwebende Pille die laufende Zeit in der Farbe des Projekts.
 - **Eine Farbe je Projekt**, hell und dunkel nach der Einstellung von Windows.
 - **Liest nur.** Takt ändert in YouTrack nichts. Gestoppte Zeiten bleiben auf deinem PC, der API-Schlüssel liegt in der Anmeldeinformationsverwaltung von Windows.
@@ -76,16 +76,16 @@ Bei einem Film, Spiel oder Vortrag im Vollbild blendet sich die Anzeige aus.
 
 ## Geplant
 
-Die Seite „Geplant“ legt die offenen Tickets auf deine Arbeitszeit:
+Die Seite „Geplant“ legt die offenen Tickets auf deine Arbeitszeit, immer ab jetzt. Sie folgt der Uhr:
 
-1. Was schon begonnen hat, bleibt stehen. Geändert wird nur, was noch kommt.
-2. Als Erstes folgt, was du auf „Als Nächstes“ gesetzt hast, dann Tickets aus Spalten mit der Einstellung „Zuerst“, zum Beispiel „In Arbeit“.
+1. Läuft die Uhr, steht ihr Ticket vorn, egal was die Reihenfolge sonst sagt. Sein Block reicht vom Start der Uhr bis dorthin, wo seine Schätzung aufgebraucht ist. Links steht dieselbe Karte wie auf „Gemacht“.
+2. Steht die Uhr, zeigt die Karte links, womit es weitergeht, und startet die Uhr dafür. Das ist zuerst, was du auf „Als Nächstes“ gesetzt hast, dann das Ticket, an dem du zuletzt gestoppt hast, dann Tickets aus Spalten mit der Einstellung „Zuerst“, zum Beispiel „In Arbeit“.
 3. Danach zählen Termine bis übermorgen, dann die Priorität, dann spätere Termine und zuletzt die Reihenfolge auf dem Board.
-4. Eingeplant wird die Schätzung abzüglich der Zeit, die in YouTrack erfasst ist. Fehlt die Schätzung, nimmt Takt eine Stunde an und zeichnet den Block gestrichelt.
+4. Eingeplant wird die Schätzung abzüglich der Zeit, die schon hineingeflossen ist: was in YouTrack erfasst oder in Takt gestoppt ist, je nachdem, was mehr ist. Gestoppte Zeit verkürzt den Plan also sofort und zählt nach dem Buchen in YouTrack nicht doppelt. Fehlt die Schätzung, nimmt Takt eine Stunde an und zeichnet den Block gestrichelt.
 
-Blöcke lassen sich mit der Maus verschieben, an der Unterkante verlängern und abhaken.
+Blöcke lassen sich mit der Maus verschieben, an der Unterkante verlängern und abhaken. Der Block der laufenden Uhr bleibt, wo er ist.
 
-Der Plan rechnet nur mit dem, was in YouTrack steht. Zeit, die du in Takt stoppst, verkürzt ihn erst, wenn du sie in YouTrack gebucht hast.
+Der Plan nimmt nichts an: Was gemacht ist, weiß nur die Uhr. Ein Ticket, an dem du ohne Uhr gearbeitet hast, bleibt mit seiner ganzen Zeit im Plan, bis du es abhakst oder die Zeit in YouTrack buchst.
 
 | Kürzel | Wirkung |
 | --- | --- |

@@ -94,6 +94,22 @@ try {
   });
   check('Plan verteilt die offenen Tickets', planned && planned.some((label) => label.startsWith('WEB-102')), JSON.stringify(planned));
 
+  // Der Plan folgt der Uhr: Die 23 gestoppten Minuten fehlen schon, ohne Uhr gibt es kein „Jetzt“, mit Uhr steht ihr Ticket vorn.
+  const card = (name) => one(`aside section[aria-label="${name}"]`);
+  const first = async () => (await c.ev('[...document.querySelectorAll("[data-key] button[aria-label]")].map((b) => b.getAttribute("aria-label")).filter((label) => label.includes(","))'))[0] ?? '';
+  const next = await card('Als Nächstes');
+  check('Ohne Uhr steht links „Als Nächstes“ mit Startknopf', next.includes('Anmeldung') && next.includes('Uhr starten'), next);
+  check('Gestoppte Zeit ist vom Plan schon abgezogen', next.replace(/\s/g, '').includes('1:40h') && planned[0].includes('10:30–12:00'), `${next} ${planned[0]}`);
+  check('Ohne Uhr ist kein Block hervorgehoben', !planned.some((label) => label.endsWith('die Uhr läuft')), JSON.stringify(planned));
+  await c.tap('aside section[aria-label="Als Nächstes"] button', 'Uhr starten');
+  check('Mit Uhr zeigt die Karte das laufende Ticket', await until(async () => (await card('Laufende Uhr')).includes('Anmeldung')), await card('Laufende Uhr'));
+  check('Das laufende Ticket ist der Block bei jetzt', await until(async () => (await first()).startsWith('WEB-101') && (await first()).endsWith('die Uhr läuft')), await first());
+  await c.key('d');
+  check('„Gemacht“ zeigt dieselbe Karte', await until(async () => (await card('Laufende Uhr')).includes('Anmeldung')), await card('Laufende Uhr'));
+  await c.tap('aside section[aria-label="Laufende Uhr"] button', 'Pause');
+  await c.tap('[aria-label="Seite"] button', 'Geplant');
+  check('Nach der Pause steht wieder „Als Nächstes“ da', await until(async () => (await card('Als Nächstes')).includes('Uhr starten')), await card('Als Nächstes'));
+
   // Auf der Platte: gestoppte Zeit ja, Schlüssel nein. Und YouTrack wurde nur gelesen.
   await sleep(300);
   const state = fs.readFileSync(path.join(app.data, 'state.json'), 'utf8');
