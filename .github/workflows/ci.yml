@@ -14,9 +14,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      # rust-toolchain.toml legt die Werkzeugkette fest; rustup lädt sie beim ersten Aufruf.
+      # rust-toolchain.toml legt die Werkzeugkette fest. Von selbst lädt rustup sie nicht, weil der Name den Rechnertyp nennt.
       - name: Werkzeugkette
-        run: rustup show
+        run: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component clippy --component rustfmt
       - uses: Swatinem/rust-cache@v2
       - name: Form
         run: cargo fmt --all -- --check

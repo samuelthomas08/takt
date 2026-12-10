@@ -119,7 +119,11 @@ Der API-Schlüssel liegt bei Windows unter Anmeldeinformationsverwaltung → Win
 
 ## Entwickeln
 
-Takt ist in Rust geschrieben. Die Oberfläche entsteht mit [Dioxus](https://dioxuslabs.com) und wird von der WebView2-Ansicht gezeichnet, die Windows mitbringt. Gebraucht wird nur [rustup](https://rustup.rs): Die passende Werkzeugkette lädt es beim ersten Aufruf selbst (`rust-toolchain.toml`). Visual Studio ist nicht nötig.
+Takt ist in Rust geschrieben. Die Oberfläche entsteht mit [Dioxus](https://dioxuslabs.com) und wird von der WebView2-Ansicht gezeichnet, die Windows mitbringt. Gebraucht wird nur [rustup](https://rustup.rs) und einmal die Werkzeugkette, die `rust-toolchain.toml` festlegt. Visual Studio ist nicht nötig.
+
+```powershell
+rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component clippy --component rustfmt
+```
 
 | Befehl | Zweck |
 | --- | --- |

@@ -1,5 +1,5 @@
 # Die GNU-Werkzeugkette bringt ihren Linker mit. So baut Takt auch ohne Visual Studio;
-# rustup lädt sie beim ersten Aufruf von selbst.
+# Einmal einrichten: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component clippy --component rustfmt
 [toolchain]
 channel = "stable-x86_64-pc-windows-gnu"
 components = ["clippy", "rustfmt"]
