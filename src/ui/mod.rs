@@ -22,7 +22,9 @@ use takt_core::view::{ago_label, week_dates};
 use takt_core::workday::is_workday;
 use takt_core::youtrack::{Board, ProblemKind};
 
-use crate::store::{self, LOG, Mode, NOW, PANEL, Panel, SELECTED, STATE, SYNC, Span, TOAST, Tab, VIEW};
+use crate::store::{
+    self, LOG, Mode, NOW, PANEL, Panel, SELECTED, STATE, SYNC, Span, TOAST, Tab, VIEW, ZOOM, ZOOM_FLOOR, ZOOM_MAX, ZOOM_STEP,
+};
 use crate::system;
 use crate::window::Controls;
 
@@ -138,6 +140,9 @@ fn keys(event: KeyboardEvent) {
             "z" => store::undo(),
             "r" => store::scan(),
             "," => store::open_panel(Panel::Settings(Tab::Time)),
+            "+" | "=" => store::zoom_by(ZOOM_STEP),
+            "-" => store::zoom_by(1.0 / ZOOM_STEP),
+            "0" => store::reset_zoom(),
             _ => return,
         }
         return event.prevent_default();
@@ -196,6 +201,7 @@ pub fn App() -> Element {
 fn Page(inert: bool) -> Element {
     let view = VIEW();
     let shown = SHOWN();
+    let zoom = ZOOM();
     rsx! {
         div { class: "flex h-full", inert: if inert { "true" },
             aside { class: "flex w-[352px] shrink-0 flex-col bg-side max-[1120px]:w-[300px]",
@@ -217,6 +223,10 @@ fn Page(inert: bool) -> Element {
                         IconButton { icon: icons::CHEVRON_LEFT, label: "Zurück", keys: "←", disabled: shown.back.is_none(), onclick: move |_| shown.back.into_iter().for_each(go) }
                         Button { variant: Variant::Ghost, class: if shown.is_start { "px-2.5 text-soft" } else { "px-2.5" }, onclick: move |_| go(None), "Heute" }
                         IconButton { icon: icons::CHEVRON_RIGHT, label: "Weiter", keys: "→", disabled: shown.forward.is_none(), onclick: move |_| shown.forward.into_iter().for_each(go) }
+                    }
+                    div { class: "ml-2 flex items-center",
+                        IconButton { icon: icons::MINUS, label: "Verkleinern", keys: "Strg −", disabled: zoom <= ZOOM_FLOOR() + 0.001, onclick: move |_| store::zoom_by(1.0 / ZOOM_STEP) }
+                        IconButton { icon: icons::PLUS, label: "Vergrößern", keys: "Strg +", disabled: zoom >= ZOOM_MAX, onclick: move |_| store::zoom_by(ZOOM_STEP) }
                     }
                     span { class: "flex-1" }
                     UpdateHint {}

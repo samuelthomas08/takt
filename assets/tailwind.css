@@ -290,8 +290,9 @@
     block-in var(--spring-block),
     fade-in 0.2s;
 }
-/* Beim Ziehen folgt der Block der Hand ohne Nachfedern. */
-.tile.held {
+/* Beim Ziehen folgt der Block der Hand ohne Nachfedern. Beim Zoomen springt er mit den Stundenlinien. */
+.tile.held,
+.zoomed .tile {
   transition: none;
 }
 

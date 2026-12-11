@@ -48,6 +48,8 @@ pub struct Saved {
     pub version: u32,
     pub mode: Mode,
     pub view: Span,
+    /// Vergrößerung des Kalenders in der Höhe; 0 heißt: nicht gespeichert
+    pub zoom: f64,
     pub settings: Settings,
     pub tickets: Vec<Ticket>,
     pub board_columns: Vec<Column>,
@@ -75,6 +77,7 @@ pub fn load_state() -> Option<Saved> {
         version: 2,
         mode: part(&value, "mode"),
         view: part(&value, "view"),
+        zoom: part(&value, "zoom"),
         settings: part(&value, "settings"),
         tickets: part(&value, "tickets"),
         board_columns: part(&value, "boardColumns"),

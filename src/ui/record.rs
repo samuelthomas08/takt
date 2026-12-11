@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use chrono::NaiveDate;
-use dioxus::html::geometry::PixelsVector2D;
+use dioxus::html::geometry::{PixelsVector2D, WheelDelta};
 use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
 use takt_core::time::{ceil_to, clock, duration, floor_to, moment_of, round_to, short_duration};
@@ -14,7 +14,7 @@ use takt_core::types::Minute;
 use takt_core::workday::{Interval, fixed_slots, is_workday};
 
 use super::{swallow_click, take_stray_click};
-use crate::store::{self, LOG, NOW, PANEL, Panel, Pick, Pop, PopSide, SELECTED, STATE, Selected};
+use crate::store::{self, LOG, NOW, PANEL, Panel, Pick, Pop, PopSide, SELECTED, STATE, Selected, ZOOM};
 
 /// Gestoppte Zeit rastet auf fünf Minuten.
 const STEP: Minute = 5;
@@ -23,6 +23,9 @@ const STEP: Minute = 5;
 const TOP: f64 = 12.0;
 const BOTTOM: f64 = 16.0;
 const MIN_SCALE: f64 = 1.2;
+/// Kleiner wird eine Minute nie gezeichnet, auch wenn der ganze Tag dann nicht ins Fenster passt.
+const LEAST_SCALE: f64 = 0.4;
+const DAY: Minute = 24 * 60;
 /// Links stehen die Uhrzeiten, rechts bleibt ein Rand: so viel vom Blatt gehört nicht den Tagen.
 const LEFT: f64 = 80.0;
 const RIGHT: f64 = 24.0;
@@ -36,10 +39,33 @@ struct Scale {
 }
 
 impl Scale {
-    /// Volle Stunden um die Zeitspanne, so hoch gezogen, dass der Tag das Fenster füllt
-    fn new(start: Minute, end: Minute, height: f64) -> Scale {
-        let (start, end) = (floor_to(start, 60), ceil_to(end, 60).max(floor_to(start, 60) + 60));
-        Scale { start, end, px: MIN_SCALE.max((height - TOP - BOTTOM) / f64::from(end - start)) }
+    /// Volle Stunden um die Zeitspanne, so hoch gezogen, dass der Tag das Fenster füllt. `zoom` vergrößert das:
+    /// Über 1 wird jede Stunde höher, und das Blatt rollt. Unter 1 wird sie niedriger, und in den frei werdenden
+    /// Platz kommen volle Stunden davor und danach, bis der ganze Tag zu sehen ist.
+    fn new(start: Minute, end: Minute, height: f64, zoom: f64) -> Scale {
+        let (mut start, mut end) = (floor_to(start, 60), ceil_to(end, 60).max(floor_to(start, 60) + 60));
+        let room = (height - TOP - BOTTOM).max(0.0);
+        let fill = |start: Minute, end: Minute| room / f64::from(end - start);
+        let px = (MIN_SCALE.max(fill(start, end)) * zoom).max(LEAST_SCALE);
+        // Abwechselnd eine Stunde am Abend und eine am Morgen. Der halbe Punkt fängt Rundung ab.
+        let mut later = true;
+        while (start > 0 || end < DAY) && f64::from(end - start + 60) * px <= room + 0.5 {
+            if (later && end < DAY) || start == 0 {
+                end += 60;
+            } else {
+                start -= 60;
+            }
+            later = !later;
+        }
+        // Was dann noch frei bleibt, füllt der Tag selbst.
+        Scale { start, end, px: px.max(fill(start, end)) }
+    }
+
+    /// Der kleinste Zoom, der noch etwas ändert: Mit ihm passt der ganze Tag ins Fenster.
+    fn floor(start: Minute, end: Minute, height: f64) -> f64 {
+        let room = (height - TOP - BOTTOM).max(0.0);
+        let usual = MIN_SCALE.max(room / f64::from((ceil_to(end, 60) - floor_to(start, 60)).max(60)));
+        ((room / f64::from(DAY)).max(LEAST_SCALE) / usual).min(1.0)
     }
 
     fn y(self, minute: Minute) -> f64 {
@@ -89,6 +115,8 @@ impl Place {
 #[component]
 fn Sheet(
     scale: Scale,
+    /// Der Zoom, mit dem `scale` entstanden ist
+    zoom: f64,
     height: Signal<f64>,
     sheet: Mounted,
     /// Die Minute von „jetzt“, wenn heute zu sehen ist
@@ -110,11 +138,48 @@ fn Sheet(
             }
         });
     }));
+    // Beim Zoomen bleibt stehen, worauf die Maus zeigt, sonst die Mitte des Fensters. Dafür merkt sich das Blatt,
+    // wie es vor dem Zoomen aussah.
+    let trail = use_hook(|| Rc::new(Cell::new((scale, zoom))));
+    let (from, was) = trail.replace((scale, zoom));
+    let zoomed = was != zoom;
+    let step = use_hook(|| Rc::new(Cell::new(None::<(Scale, Scale)>)));
+    let aim = use_hook(|| Rc::new(Cell::new(None::<f64>)));
+    if zoomed {
+        step.set(Some((from, scale)));
+    }
+    use_effect(use_reactive((&zoom,), {
+        let aim = aim.clone();
+        move |_| {
+            let (step, aim, frame) = (step.take(), aim.take(), frame.peek().clone());
+            let (Some((from, to)), Some(frame)) = (step, frame) else { return };
+            spawn(async move {
+                let (Ok(rect), Ok(rolled)) = (frame.get_client_rect().await, frame.get_scroll_offset().await) else { return };
+                let at = aim.map_or(rect.size.height / 2.0, |y| y - rect.origin.y);
+                let top = TOP + (from.minute_at(rolled.y + at) - f64::from(to.start)) * to.px - at;
+                let _ = frame.scroll(PixelsVector2D::new(0.0, top.max(0.0)), ScrollBehavior::Instant).await;
+            });
+        }
+    }));
     let hours = (scale.start..=scale.end).step_by(60);
     rsx! {
         div {
             class: "min-h-0 flex-1 overflow-y-auto",
             onmounted: move |event| frame.set(Some(event.data())),
+            // Strg und Mausrad zoomen, auch die Zweifingergeste auf dem Touchpad kommt so an.
+            onwheel: move |event| {
+                if !event.modifiers().ctrl() {
+                    return;
+                }
+                event.prevent_default();
+                let turned = match event.delta() {
+                    WheelDelta::Pixels(by) => by.y,
+                    WheelDelta::Lines(by) => by.y * 33.0,
+                    WheelDelta::Pages(by) => by.y * 300.0,
+                };
+                aim.set(Some(event.client_coordinates().y));
+                store::zoom_by((-turned.clamp(-150.0, 150.0) * 0.0018).exp());
+            },
             onresize: move |event| {
                 if let Ok(size) = event.get_content_box_size()
                     && *height.peek() != size.height
@@ -123,9 +188,14 @@ fn Sheet(
                 }
             },
             if ready {
-                div { class: "relative flex", style: "height: {scale.y(scale.end) + BOTTOM}px", onmounted: move |event| sheet.set(Some(event.data())),
+                div {
+                    class: "relative flex",
+                    // Beim Zoomen springen die Blöcke mit den Stundenlinien, statt ihnen nachzugleiten.
+                    class: if zoomed { "zoomed" },
+                    style: "height: {scale.y(scale.end) + BOTTOM}px",
+                    onmounted: move |event| sheet.set(Some(event.data())),
                     for hour in hours {
-                        div { key: "{hour}", class: "pointer-events-none absolute right-6 left-0 flex items-center", style: "top: {scale.y(hour)}px; height: 0",
+                        div { key: "{hour}", "data-hour": "{hour}", class: "pointer-events-none absolute right-6 left-0 flex items-center", style: "top: {scale.y(hour)}px; height: 0",
                             span {
                                 class: "w-[68px] shrink-0 pl-8 text-[13px] text-soft tabular-nums transition-opacity",
                                 // Die Marke für „jetzt“ verdeckt sonst die Uhrzeit der Stunde.
@@ -289,7 +359,10 @@ pub fn Record(dates: Vec<NaiveDate>, week: bool) -> Element {
     let today = dates.contains(&now.date);
     let start = blocks.iter().map(|block| block.start).fold(settings.work_start, Minute::min);
     let end = blocks.iter().map(|block| block.end).fold(settings.work_end, Minute::max);
-    let scale = Scale::new(start, if today { end.max(now.minute) } else { end }, height());
+    let (zoom, end) = (ZOOM(), if today { end.max(now.minute) } else { end });
+    let scale = Scale::new(start, end, height(), zoom);
+    let floor = Scale::floor(start, end, height());
+    use_effect(use_reactive((&floor,), |(floor,)| store::set_zoom_floor(floor)));
     let shows_today = today && scale.covers(now.minute);
     // Läuft die Uhr seit gestern, gehört ihr Beginn nicht zu heute und lässt sich hier nicht ziehen.
     let since = log.running().map(|running| moment_of(running.since).date);
@@ -351,7 +424,7 @@ pub fn Record(dates: Vec<NaiveDate>, week: bool) -> Element {
     };
 
     rsx! {
-        Sheet { scale, height, sheet, now: shows_today.then_some(now.minute), shows: "gemacht {dates.first():?} {week}",
+        Sheet { scale, zoom, height, sheet, now: shows_today.then_some(now.minute), shows: "gemacht {dates.first():?} {week}",
             div { class: "grid flex-1 pr-6 pl-20", style: "grid-template-columns: repeat({dates.len()}, minmax(0, 1fr))",
                 for date in dates.iter().copied() {
                     div { key: "{date}", class: "relative", class: if week { "border-l border-line px-1" },
@@ -614,5 +687,58 @@ fn Piece(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ein Fenster, in dem neun Stunden mit zwei Punkten je Minute genau Platz haben
+    const HEIGHT: f64 = 9.0 * 120.0 + TOP + BOTTOM;
+
+    fn day(zoom: f64) -> Scale {
+        Scale::new(8 * 60, 17 * 60, HEIGHT, zoom)
+    }
+
+    #[test]
+    fn fuellt_ohne_zoom_das_fenster_mit_dem_arbeitstag() {
+        assert_eq!(day(1.0), Scale { start: 8 * 60, end: 17 * 60, px: 2.0 });
+        // Angebrochene Stunden zählen ganz.
+        assert_eq!(Scale::new(8 * 60 + 20, 16 * 60 + 5, HEIGHT, 1.0), day(1.0));
+        // Bevor das Fenster vermessen ist, gilt die kleinste lesbare Höhe.
+        assert_eq!(Scale::new(8 * 60, 17 * 60, 0.0, 1.0).px, MIN_SCALE);
+    }
+
+    #[test]
+    fn macht_hineingezoomt_die_stunden_hoeher_und_laesst_den_tag_wie_er_ist() {
+        assert_eq!(day(2.0), Scale { start: 8 * 60, end: 17 * 60, px: 4.0 });
+    }
+
+    #[test]
+    fn zeigt_herausgezoomt_stunden_davor_und_danach() {
+        // Erst wenn eine ganze Stunde mehr hineinpasst, ändert sich etwas.
+        assert_eq!(day(0.95), day(1.0));
+        // Eine Stunde am Abend, dann eine am Morgen. Was übrig bleibt, füllt der Tag.
+        assert_eq!(day(0.9), Scale { start: 8 * 60, end: 18 * 60, px: 1.8 });
+        assert_eq!(day(0.8), Scale { start: 7 * 60, end: 18 * 60, px: 1080.0 / 660.0 });
+        // Ist am Morgen nichts mehr übrig, wächst nur noch der Abend, und umgekehrt.
+        let early = Scale::new(60, 10 * 60, HEIGHT, 0.75);
+        assert_eq!((early.start, early.end), (0, 12 * 60));
+    }
+
+    #[test]
+    fn endet_beim_ganzen_tag() {
+        let floor = Scale::floor(8 * 60, 17 * 60, HEIGHT);
+        assert_eq!(floor, 0.375);
+        let whole = Scale { start: 0, end: DAY, px: 0.75 };
+        assert_eq!(day(floor), whole);
+        // Ein gespeicherter Wert darunter schadet nicht.
+        assert_eq!(day(0.1), whole);
+        // In einem kleinen Fenster bleibt die Minute lesbar: Es kommen nur so viele Stunden dazu, wie dann passen.
+        let small = Scale::new(8 * 60, 17 * 60, 400.0, 0.1);
+        assert_eq!((small.start, small.end), (5 * 60, 20 * 60));
+        assert!(small.px >= LEAST_SCALE && small.px < 0.45);
+        assert!(Scale::floor(8 * 60, 17 * 60, 400.0) < 1.0);
     }
 }

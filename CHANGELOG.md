@@ -2,6 +2,10 @@
 
 Der Abschnitt einer Fassung ist zugleich der Text ihres Release auf GitHub und steht in Takt unter Einstellungen → Updates.
 
+## 2.3.0
+
+- **Der Kalender lässt sich zoomen.** Strg und Mausrad, Strg+Plus und Strg+Minus oder die beiden Knöpfe oben machen die Stunden höher oder niedriger. Herausgezoomt zeigt der Kalender auch die Stunden vor und nach der Arbeitszeit, bis hin zum ganzen Tag. Strg+0 stellt zurück.
+
 ## 2.2.0
 
 - **Ziele statt Zeitplan.** Die Seite „Geplant“ gibt es nicht mehr. Takt schlägt für jeden Tag bis zu fünf Tickets als Ziele vor, nach Priorität, Alter und Umfang. Du nimmst welche dazu oder streichst sie. Gearbeitet wird auf einer einzigen Seite.

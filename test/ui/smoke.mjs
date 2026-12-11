@@ -32,6 +32,8 @@ const card = (name) => one(`aside section[aria-label="${name}"]`);
 const goalRows = () => c.text('aside section[aria-label="Ziele"] li');
 const goals = async () => (await goalRows()).map((row) => row.match(/[A-Z]+-\d+/)?.[0] ?? row);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/** Der Kalender in Zahlen: wie viele Stundenlinien er zeigt und wie hoch eine Stunde ist. */
+const sheet = () => c.ev(`(() => { const lines = [...document.querySelectorAll('[data-hour]')].map((line) => parseFloat(line.style.top)); return { hours: lines.length, hour: lines.length > 1 ? lines[1] - lines[0] : 0, width: innerWidth }; })()`);
 /** Tippt auf etwas in der linken Spalte, auch wenn es dort erst nach dem Rollen zu sehen ist. */
 const reach = async (selector, text) => {
   const hit = text === undefined ? 'true' : `e.textContent.includes(${JSON.stringify(text)})`;
@@ -112,6 +114,25 @@ try {
   await c.key('z', { ctrl: true });
   check('Strg+Z nimmt sie zurück', await until(async () => !(await blocks()).some((label) => label.includes('Daily'))), JSON.stringify(await blocks()));
 
+  // Zoom: Hinein werden die Stunden höher, heraus kommen Stunden dazu. Die Seite selbst wird dabei nie größer.
+  const plain = await until(async () => { const now = await sheet(); return now.hours > 1 && now; });
+  await c.key('+', { ctrl: true });
+  const closer = await until(async () => { const now = await sheet(); return now.hour > plain.hour * 1.2 && now; });
+  check('Strg und Plus machen die Stunden höher', closer && closer.hours === plain.hours, JSON.stringify([plain, await sheet()]));
+  await c.key('0', { ctrl: true });
+  check('Strg und Null stellen zurück', await until(async () => Math.abs((await sheet()).hour - plain.hour) < 0.1), JSON.stringify(await sheet()));
+  await c.tap('header button[aria-label="Verkleinern"]');
+  const wider = await until(async () => { const now = await sheet(); return now.hours > plain.hours && now; });
+  check('Verkleinern zeigt Stunden davor und danach', wider && wider.hour < plain.hour, JSON.stringify([plain, await sheet()]));
+  await c.key('0', { ctrl: true });
+  await until(async () => (await sheet()).hours === plain.hours);
+  const middle = await c.at('[data-hour]');
+  await c.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 900, y: middle.y + 200, deltaX: 0, deltaY: -100, modifiers: 2 });
+  const wheeled = await until(async () => { const now = await sheet(); return now.hour > plain.hour * 1.1 && now; });
+  check('Strg und Mausrad zoomen den Kalender, nicht die Seite', wheeled && wheeled.width === plain.width, JSON.stringify([plain, await sheet()]));
+  await c.key('0', { ctrl: true });
+  await until(async () => Math.abs((await sheet()).hour - plain.hour) < 0.1);
+
   // Störung in YouTrack: Der letzte Stand bleibt, ein Hinweis erscheint und verschwindet wieder.
   youtrack.fail(503);
   await c.key('r', { ctrl: true });
@@ -169,7 +190,9 @@ try {
   // Feste Zeit: Läuft die Uhr in die Pause hinein, endet die Arbeit am Ticket dort, wo die Pause anfängt.
   await c.key('p');
   check('P macht mit dem letzten Ticket weiter', await until(async () => (await card('Laufende Uhr')).includes('Anmeldung')), await card('Laufende Uhr'));
-  await sleep(300);
+  // Der Zoom soll den Neustart überstehen. Gespeichert wird er, sobald das Zoomen zur Ruhe gekommen ist.
+  await c.key('-', { ctrl: true });
+  const zoomed = await until(async () => fs.readFileSync(path.join(app.data, 'state.json'), 'utf8').match(/"zoom":0\.8\b/));
   await app.stop();
   app = await launch({ now: '2026-12-10T12:00:20', fresh: false });
   c = app.page;
@@ -180,6 +203,8 @@ try {
   check('Die Pause hält die Uhr an', await until(async () => (await one('.toast')).includes('Pause: Uhr für WEB-101 angehalten')), `${await one('.toast')} ${JSON.stringify(await c.text('aside section'))}`);
   const held = await until(async () => (await blocks()).find((label) => label.startsWith('WEB-101') && label.endsWith('–12:00')));
   check('Die Arbeit endet, wo die Pause anfängt', held, JSON.stringify(await blocks()));
+  check('Der Zoom ist gespeichert und nach dem Neustart wieder da', zoomed && (await until(async () => (await sheet()).hours > plain.hours)), JSON.stringify([plain, await sheet()]));
+  await c.key('0', { ctrl: true });
   check('Nach dem Neustart am selben Tag stehen dieselben Ziele da', same(await goals(), mine) && (await reached()).endsWith('erreicht'), JSON.stringify(await goalRows()));
 
   // Ein Stand aus der Zeit, als Takt noch einen Zeitplan hatte: Er lädt, die Angaben zum Plan fallen weg, alles andere bleibt.

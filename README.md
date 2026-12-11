@@ -66,6 +66,7 @@ Takt hat eine Seite: links die Uhr, die Ziele des Tages und die Tickets, rechts 
 - **Anhalten und weitermachen:** „Pause“ in der Karte oder die Taste P. Ein anderes Ticket zu starten beendet das laufende.
 - **Nachtragen:** im Kalender über eine freie, vergangene Zeit ziehen und sagen, woran es war.
 - **Ändern:** Blöcke verschieben, an Ober- und Unterkante ziehen oder anklicken und die Zeiten tippen. Dort lässt sich auch das Ticket ändern oder der Eintrag löschen. Gestoppte Zeit rastet auf fünf Minuten, Einträge überschneiden sich nie und liegen nie in der Zukunft.
+- **Zoomen:** Strg und Mausrad über dem Kalender, die Zweifingergeste auf dem Touchpad, Strg+Plus und Strg+Minus oder die beiden Knöpfe oben. Hinein werden die Stunden höher, und die Stelle unter der Maus bleibt stehen. Heraus kommen Stunden vor und nach der Arbeitszeit dazu, bis der ganze Tag zu sehen ist. So lässt sich auch früh morgens oder spät abends nachtragen. Strg+0 stellt zurück. Takt merkt sich den Zoom.
 - **Farben:** Jedes Projekt (der Teil der Ticketnummer vor dem Strich, etwa „APP“) hat eine eigene Farbe, im Kalender wie in den Listen. Ändern lässt sie sich unter Einstellungen → Tickets.
 - **Feste Zeiten:** Beginnt eine feste Zeit, zum Beispiel die Pause, hält Takt die Uhr des laufenden Tickets an und sagt es. „Rückgängig“ lässt sie durchlaufen. Danach machst du selbst weiter, mit P oder dem Knopf in der Karte. Abstellen lässt sich das unter Einstellungen → Arbeitszeit.
 - **Unterbrechung:** War Takt oder der PC bei laufender Uhr aus, endet sie beim letzten Lebenszeichen. Ein Hinweis bietet an, sie stattdessen durchlaufen zu lassen.
@@ -118,6 +119,8 @@ Takt nimmt die Tickets mit den meisten Punkten, solange ihr Umfang in den Tag pa
 | Strg+R, F5 | Board jetzt lesen |
 | Strg+, | Einstellungen |
 | D, W | Tages- und Wochenansicht |
+| Strg+Plus, Strg+Minus | Kalender in der Höhe vergrößern und verkleinern |
+| Strg+0 | Zoom zurückstellen |
 | ←, →, T | Blättern, zurück zu heute |
 | Alt+↑, Alt+↓ | Ausgewählten Block verschieben |
 
@@ -191,7 +194,7 @@ Ein Schlüssel steht nur in einem Fall in einer Datei: in einem Testlauf gegen e
 - `assets/` enthält Stylesheet, Schrift, Symbol und `page.js`, das einzige JavaScript: Es reicht Tasten und Mausbewegungen weiter, die die Oberfläche sonst nicht erreichen.
 - `vendor/` enthält `WebView2Loader.dll` und drei kleine angepasste Pakete, mit denen der Bau ohne Visual Studio gelingt. Die Gründe stehen in den Dateien selbst.
 
-**Veröffentlichen:** Fassung in `Cargo.toml` hochzählen, den Abschnitt in `CHANGELOG.md` schreiben, dann ein Tag wie `v2.2.0` hochladen. `.github/workflows/release.yml` baut daraus Setup und ZIP-Datei und legt das Release an. Erst damit finden ältere Fassungen das Update.
+**Veröffentlichen:** Fassung in `Cargo.toml` hochzählen, den Abschnitt in `CHANGELOG.md` schreiben, dann ein Tag wie `v2.3.0` hochladen. `.github/workflows/release.yml` baut daraus Setup und ZIP-Datei und legt das Release an. Erst damit finden ältere Fassungen das Update.
 
 ## Lizenz
 

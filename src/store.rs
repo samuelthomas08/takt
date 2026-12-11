@@ -133,6 +133,16 @@ pub static NOW: GlobalSignal<Moment> = Signal::global(moment);
 pub static TIME: GlobalSignal<DateTime<Local>> = Signal::global(system::now);
 pub static SYNC: GlobalSignal<Sync> = Signal::global(Sync::default);
 pub static VIEW: GlobalSignal<View> = Signal::global(View::default);
+/// Wie stark der Kalender in der Höhe vergrößert ist. Bei 1 füllt der Arbeitstag das Fenster. Darunter werden die
+/// Stunden kleiner, und es kommen welche davor und danach dazu.
+pub static ZOOM: GlobalSignal<f64> = Signal::global(|| 1.0);
+/// Kleiner geht es gerade nicht: Dann ist der ganze Tag zu sehen. Der Kalender sagt es, er kennt das Fenster.
+pub static ZOOM_FLOOR: GlobalSignal<f64> = Signal::global(|| 1.0);
+/// Der Zoom, wie er gespeichert wird: erst, wenn das Mausrad wieder ruht.
+static ZOOM_KEPT: GlobalSignal<f64> = Signal::global(|| 1.0);
+pub const ZOOM_MAX: f64 = 4.0;
+/// Ein Schritt mit Taste oder Knopf
+pub const ZOOM_STEP: f64 = 1.25;
 pub static SELECTED: GlobalSignal<Option<Selected>> = Signal::global(|| None);
 pub static PANEL: GlobalSignal<Option<Panel>> = Signal::global(|| None);
 pub static TOAST: GlobalSignal<Option<Toast>> = Signal::global(|| None);
@@ -159,6 +169,41 @@ thread_local! {
     /// Der Tag, dessen Ziele aus einem alten Stand des Boards entstanden sind, weil es sich nicht lesen ließ.
     /// Solange niemand etwas daran getan hat, schlägt Takt nach dem ersten gelungenen Lesen noch einmal vor.
     static STALE: Cell<Option<NaiveDate>> = const { Cell::new(None) };
+}
+
+// ── Zoom des Kalenders ──────────────────────────────────────────────────────
+
+/// Vergrößert oder verkleinert den Kalender in der Höhe um einen Faktor.
+pub fn zoom_by(factor: f64) {
+    let floor = ZOOM_FLOOR.peek().min(1.0);
+    // Gerechnet wird von dem, was gerade zu sehen ist: Ein gespeicherter Wert kann unter dem liegen, was das Fenster hergibt.
+    let next = (ZOOM.peek().clamp(floor, ZOOM_MAX) * factor).clamp(floor, ZOOM_MAX);
+    // Nahe an 1 rastet es ein, damit „so wie vorher“ leicht zu treffen ist.
+    set_zoom(if (next - 1.0).abs() < 0.03 { 1.0 } else { next });
+}
+
+pub fn reset_zoom() {
+    set_zoom(1.0);
+}
+
+fn set_zoom(zoom: f64) {
+    if *ZOOM.peek() == zoom {
+        return;
+    }
+    *ZOOM.write() = zoom;
+    spawn_forever(async move {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        if *ZOOM.peek() == zoom && *ZOOM_KEPT.peek() != zoom {
+            *ZOOM_KEPT.write() = zoom;
+        }
+    });
+}
+
+/// Der Kalender meldet, wie weit sich im Moment herauszoomen lässt.
+pub fn set_zoom_floor(floor: f64) {
+    if *ZOOM_FLOOR.peek() != floor {
+        *ZOOM_FLOOR.write() = floor;
+    }
 }
 
 // ── Meldungen und Rückgängig ────────────────────────────────────────────────
@@ -890,6 +935,10 @@ pub fn boot() {
         ..Sync::default()
     };
     *VIEW.write() = View { span: saved.view, ..View::default() };
+    // Ein Stand ohne Angabe stammt aus einer Fassung ohne Zoom.
+    let zoom = if saved.zoom > 0.0 { saved.zoom.clamp(0.1, ZOOM_MAX) } else { 1.0 };
+    *ZOOM.write() = zoom;
+    *ZOOM_KEPT.write() = zoom;
     SAVED.set(snapshot());
 
     if saved.mode == Mode::Demo && same_day {
@@ -991,6 +1040,7 @@ pub fn snapshot() -> String {
         version: 2,
         mode: sync.mode,
         view: view.span,
+        zoom: (*ZOOM_KEPT.read() * 1000.0).round() / 1000.0,
         settings: state.settings.clone(),
         tickets: state.tickets.clone(),
         board_columns: sync.columns.clone(),
