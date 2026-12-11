@@ -1,6 +1,6 @@
 [package]
 name = "takt-core"
-description = "Zeiten, Planung und YouTrack, ohne Oberfläche"
+description = "Zeiten, Ziele und YouTrack, ohne Oberfläche"
 version.workspace = true
 license.workspace = true
 repository.workspace = true

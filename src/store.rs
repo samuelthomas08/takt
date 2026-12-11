@@ -1,5 +1,5 @@
-//! Der Zustand der App und alles, was ihn ändert: Eingriffe in den Plan, die Uhr, das Lesen aus YouTrack.
-//! Jede Änderung lässt sich zurücknehmen.
+//! Der Zustand der App und alles, was ihn ändert: die Ziele des Tages, die Uhr, das Lesen aus YouTrack.
+//! Was man selbst ändert, lässt sich zurücknehmen.
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,12 +10,13 @@ use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 use takt_core::demo;
-use takt_core::planner::{Interval, Plan, build_plan};
+use takt_core::goals::{self, is_open, is_reached};
 use takt_core::time::{clock, duration, moment_of};
 use takt_core::track::{TimeLog, Work};
-use takt_core::types::{Adjust, Clock, Column, Minute, Moment, PlanState, Settings};
+use takt_core::types::{Adjust, Clock, Column, Goal, Minute, Moment, PlanState, Settings};
 use takt_core::update::{self, Release};
 use takt_core::view::{stopwatch, tracked};
+use takt_core::workday::{Interval, capacity, is_workday};
 use takt_core::youtrack::{Board, Client, Problem, ProblemKind, Snapshot};
 
 use crate::{badge, files, setup, system};
@@ -38,15 +39,6 @@ pub enum Span {
     Week,
 }
 
-/// Die zwei Gesichter der App: was gemacht wurde und was geplant ist
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Face {
-    #[default]
-    Done,
-    Plan,
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sync {
     pub mode: Mode,
@@ -59,12 +51,9 @@ pub struct Sync {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct View {
-    pub face: Face,
     pub span: Span,
-    /// Angezeigter Tag im Plan; `None` = automatisch (heute, nach Feierabend der nächste Arbeitstag)
+    /// Angezeigter Tag; `None` = heute
     pub cursor: Option<NaiveDate>,
-    /// Angezeigter Tag der Done-Liste; `None` = heute
-    pub done_cursor: Option<NaiveDate>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -137,8 +126,6 @@ pub fn moment() -> Moment {
 }
 
 pub static STATE: GlobalSignal<PlanState> = Signal::global(|| PlanState::new(Vec::new(), Settings::default(), Adjust::default()));
-/// Der Plan entsteht neu, wenn sich Tickets, Einstellungen oder die gestoppten Zeiten ändern, und einmal je Minute.
-pub static PLAN: GlobalMemo<Plan> = Memo::global(|| build_plan(&STATE.read(), &clock_of(&LOG.read()), NOW()));
 pub static LOG: GlobalSignal<TimeLog> = Signal::global(TimeLog::default);
 /// Tag und Minute, ändert sich einmal je Minute
 pub static NOW: GlobalSignal<Moment> = Signal::global(moment);
@@ -154,7 +141,7 @@ pub static UPDATE: GlobalSignal<Update> = Signal::global(Update::default);
 
 /// Was vor einer Änderung galt
 struct Past {
-    plan: Option<Adjust>,
+    adjust: Option<Adjust>,
     log: Option<TimeLog>,
 }
 
@@ -167,6 +154,11 @@ thread_local! {
     /// Wann zuletzt nach einem Update gesucht wurde
     static LAST_UPDATE_CHECK: Cell<Option<DateTime<Local>>> = const { Cell::new(None) };
     static SAVED: RefCell<String> = const { RefCell::new(String::new()) };
+    /// Für welche feste Zeit die Uhr heute schon angehalten wurde: Tag und Beginn
+    static HELD: Cell<Option<(NaiveDate, Minute)>> = const { Cell::new(None) };
+    /// Der Tag, dessen Ziele aus einem alten Stand des Boards entstanden sind, weil es sich nicht lesen ließ.
+    /// Solange niemand etwas daran getan hat, schlägt Takt nach dem ersten gelungenen Lesen noch einmal vor.
+    static STALE: Cell<Option<NaiveDate>> = const { Cell::new(None) };
 }
 
 // ── Meldungen und Rückgängig ────────────────────────────────────────────────
@@ -197,20 +189,20 @@ pub fn dismiss_toast() {
     }
 }
 
-fn remember(plan: Option<Adjust>, log: Option<TimeLog>) {
+fn remember(adjust: Option<Adjust>, log: Option<TimeLog>) {
     PAST.with_borrow_mut(|past| {
         if past.len() >= 30 {
             past.remove(0);
         }
-        past.push(Past { plan, log });
+        past.push(Past { adjust, log });
     });
 }
 
-fn plan_now() -> Adjust {
+fn adjust_now() -> Adjust {
     STATE.peek().adjust.clone()
 }
 
-/// Was der Plan von der Uhr erfährt. Auf die volle Minute gerechnet, damit Blöcke zwischen zwei Minuten nicht springen.
+/// Was Ziele und Listen von der Uhr erfahren. Auf die volle Minute gerechnet, wie alles, was die Oberfläche zeigt.
 pub fn clock_of(log: &TimeLog) -> Clock {
     let time = system::now();
     log.clock(time.with_second(0).and_then(|time| time.with_nanosecond(0)).unwrap_or(time))
@@ -218,8 +210,9 @@ pub fn clock_of(log: &TimeLog) -> Clock {
 
 pub fn undo() {
     let Some(last) = PAST.with_borrow_mut(Vec::pop) else { return };
+    STALE.set(None);
     dismiss_toast();
-    if let Some(adjust) = last.plan {
+    if let Some(adjust) = last.adjust {
         STATE.write().adjust = adjust;
     }
     if let Some(log) = last.log {
@@ -227,6 +220,8 @@ pub fn undo() {
         save_log();
     }
     close_pop();
+    // Der Stand von eben kann älter sein als die Ziele von heute.
+    ensure_goals();
 }
 
 /// Öffnet ein Ticketfenster. Ein zweiter Klick auf denselben Auslöser schließt es wieder.
@@ -252,19 +247,23 @@ pub fn close_panel() {
     }
 }
 
-// ── Eingriffe in den Plan ───────────────────────────────────────────────────
+// ── Abhaken und Ziele ───────────────────────────────────────────────────────
 
 fn act(message: String, change: impl FnOnce(&mut PlanState, Moment)) {
     let now = moment();
-    let before = plan_now();
+    turn_day(now);
+    // Ab hier hat die Person selbst Hand angelegt: Von sich aus ändert Takt die Ziele von heute nicht mehr.
+    STALE.set(None);
+    let before = adjust_now();
     change(&mut STATE.write(), now);
     set_now(now);
     remember(Some(before), None);
     toast(message, true);
 }
 
+/// Stellt die Minute nach, damit alles vom genauen Stand ausgeht. Den Tag wechselt nur `turn_day`.
 fn set_now(now: Moment) {
-    if *NOW.peek() != now {
+    if NOW.peek().date == now.date && *NOW.peek() != now {
         *NOW.write() = now;
     }
 }
@@ -272,7 +271,8 @@ fn set_now(now: Moment) {
 /// Hakt ein Ticket ab. Läuft die Uhr gerade dafür, hält sie an.
 pub fn complete(id: &str) {
     let time = system::now();
-    let before = plan_now();
+    turn_day(moment_of(time));
+    let before = adjust_now();
     let log = LOG.peek().running().is_some_and(|running| running.work.ticket == id).then(|| LOG.peek().clone());
     if log.is_some() {
         LOG.write().stop(time);
@@ -288,30 +288,76 @@ pub fn reopen(id: &str) {
     act(format!("{id} wieder offen"), |state, _| state.reopen(id));
 }
 
-pub fn hide(id: &str) {
-    act(format!("{id} wird nicht eingeplant"), |state, _| state.hide(id));
+/// Wie viel vom Tag noch zu füllen ist: die Arbeitszeit ohne feste Zeiten und ohne das, was heute schon gestoppt ist.
+fn day_budget(settings: &Settings, log: &TimeLog, now: Moment) -> Minute {
+    capacity(now.date, settings) - tracked(&log.blocks(&[now.date], now))
 }
 
-pub fn unhide(id: &str) {
-    act(format!("{id} wieder eingeplant"), |state, _| state.unhide(id));
+/// Was Takt für heute vorschlägt. `keep` bleibt, wie es ist, und steht vorn.
+fn proposal(keep: &[Goal]) -> Vec<Goal> {
+    let (state, log, now) = (STATE.peek(), LOG.peek(), moment());
+    goals::propose(&state, &clock_of(&log), now.date, day_budget(&state.settings, &log, now), keep)
 }
 
-pub fn front(id: &str) {
-    act(format!("{id} kommt als Nächstes"), |state, _| state.move_to_front(id));
+/// Hat heute noch keine Ziele, schlägt Takt welche vor. Das geschieht für jeden Tag nur einmal: Was danach in der
+/// Liste steht, ändert nur noch die Person. Was sie sich zuletzt selbst vorgenommen und nicht erreicht hat, kommt mit.
+fn ensure_goals() {
+    let today = moment().date;
+    if SYNC.peek().mode == Mode::New || STATE.peek().has_goals(today) {
+        return;
+    }
+    let keep = goals::carried(&STATE.peek(), today);
+    let goals = proposal(&keep);
+    // Ohne Vorschlag bleibt der Tag offen: Vielleicht bringt das nächste Lesen des Boards etwas.
+    if !goals.is_empty() {
+        STATE.write().set_goals(today, goals);
+    }
 }
 
-pub fn unpin(id: &str) {
-    act(format!("{id} wird wieder automatisch geplant"), |state, _| state.unpin(id));
+/// Nimmt sich ein Ticket für heute vor. Geht nur mit einem, das noch offen ist.
+pub fn add_goal(id: &str) {
+    // Vor dem ersten Lesen des Tages: Der Vorschlag von Takt soll nicht ausfallen, weil jemand schneller war.
+    ensure_goals();
+    let today = moment().date;
+    let fits = {
+        let state = STATE.peek();
+        let open = state.tickets.iter().any(|ticket| ticket.id == id && is_open(ticket, &state.settings, &state.adjust));
+        open && !state.goals_of(today).iter().any(|goal| goal.id == id)
+    };
+    if fits {
+        act(format!("{id} ist Ziel für heute"), |state, now| {
+            state.add_goal(now.date, id);
+        });
+    }
 }
 
-pub fn pin(id: &str, date: NaiveDate, start: Minute) {
-    let at = system::now().timestamp_millis();
-    act(format!("{id} verschoben"), |state, now| state.pin(id, date, start, now, at));
+pub fn remove_goal(id: &str) {
+    if STATE.peek().goals_of(moment().date).iter().any(|goal| goal.id == id) {
+        act(format!("{id} ist kein Ziel mehr"), |state, now| {
+            state.remove_goal(now.date, id);
+        });
+    }
 }
 
-pub fn set_planned(id: &str, minutes: Minute) {
-    let clock = clock_of(&LOG.peek());
-    act(format!("Planzeit für {id} geändert"), |state, _| state.set_planned(id, minutes, &clock));
+/// Schlägt die Ziele für heute neu vor. Was schon erreicht ist und was man sich selbst vorgenommen hat, bleibt.
+/// Ersetzt werden nur die Vorschläge von Takt, die noch offen sind.
+pub fn propose_goals() {
+    // Der erste Vorschlag des Tages gehört nicht zu dem, was sich zurücknehmen lässt.
+    ensure_goals();
+    let today = moment().date;
+    let (current, keep) = {
+        let state = STATE.peek();
+        let current = state.goals_of(today).to_vec();
+        let keep: Vec<Goal> = current.iter().filter(|goal| goal.own || is_reached(goal, &state)).cloned().collect();
+        (current, keep)
+    };
+    let goals = proposal(&keep);
+    if goals == current {
+        // Hat sich nichts getan, gibt es auch nichts zurückzunehmen.
+        let suggested = goals.len() > keep.len();
+        return toast(if suggested { "Ziele neu vorgeschlagen" } else { "Für heute gibt es nichts vorzuschlagen." }, false);
+    }
+    act("Ziele neu vorgeschlagen".into(), |state, now| state.set_goals(now.date, goals));
 }
 
 pub fn save_settings(draft: Settings) {
@@ -328,7 +374,7 @@ pub fn save_settings(draft: Settings) {
     }
 }
 
-// ── Die Uhr: Done-Liste ─────────────────────────────────────────────────────
+// ── Die Uhr ─────────────────────────────────────────────────────────────────
 
 fn save_log() {
     if SYNC.peek().mode != Mode::Demo {
@@ -376,6 +422,30 @@ pub fn pause() {
             "Unter einer Minute, nichts eingetragen".into()
         };
         toast(text, true);
+    }
+}
+
+/// Beginnt eine feste Zeit wie die Pause, endet die Arbeit am Ticket dort. Das geschieht je fester Zeit nur einmal:
+/// Wer es zurücknimmt, will durcharbeiten.
+fn pause_for_fixed(time: DateTime<Local>) {
+    let (on, fixed) = {
+        let state = STATE.peek();
+        (state.settings.pause_at_fixed, state.settings.fixed.clone())
+    };
+    // An freien Tagen gibt es keine festen Zeiten, der Kalender zeigt dort auch keine.
+    if !on || !is_workday(time.date_naive(), &STATE.peek().settings) {
+        return;
+    }
+    let Some(block) = LOG.peek().fixed_begun(&fixed, time).cloned() else { return };
+    let mark = Some((time.date_naive(), block.start));
+    if HELD.replace(mark) == mark {
+        return;
+    }
+    let label = LOG.peek().running().map(|running| running.work.label().to_string()).unwrap_or_default();
+    if track(|log, _| {
+        log.pause_for_fixed(&fixed, time);
+    }) {
+        toast(format!("{}: Uhr für {label} angehalten", block.title), true);
     }
 }
 
@@ -479,13 +549,37 @@ async fn read(board: Board, key: String) -> Result<Snapshot, Problem> {
 
 fn apply(snapshot: Snapshot) {
     let time = system::now();
-    STATE.write().tickets = snapshot.tickets;
+    let today = moment().date;
+    {
+        let mut state = STATE.write();
+        state.tickets = snapshot.tickets;
+        state.confirm_goals(today);
+        // Ziele aus dem Stand von gestern, an denen noch niemand etwas getan hat, entstehen jetzt neu.
+        if STALE.take() == Some(today) {
+            state.clear_goals(today);
+        }
+    }
     settle_hues();
-    let mut sync = SYNC.write();
-    sync.columns = snapshot.columns;
-    sync.board_name = snapshot.name;
-    sync.last_scan = Some(time);
-    sync.problem = None;
+    {
+        let mut sync = SYNC.write();
+        sync.columns = snapshot.columns;
+        sync.board_name = snapshot.name;
+        sync.last_scan = Some(time);
+        sync.problem = None;
+    }
+    // Die Ziele eines neuen Tages entstehen aus dem Board, wie es jetzt ist.
+    ensure_goals();
+}
+
+/// Das Lesen ist gescheitert: Der letzte Stand bleibt, und aus ihm entstehen auch die Ziele eines neuen Tages.
+fn fail(problem: Problem) {
+    SYNC.write().problem = Some(problem);
+    let today = moment().date;
+    let open = !STATE.peek().has_goals(today);
+    ensure_goals();
+    if open && STATE.peek().has_goals(today) {
+        STALE.set(Some(today));
+    }
 }
 
 /// Liest das Board neu, falls Takt verbunden ist und nicht schon liest.
@@ -500,14 +594,14 @@ pub fn scan() {
     });
     let (board, key) = match ready {
         Ok(ready) => ready,
-        Err(problem) => return SYNC.write().problem = Some(problem),
+        Err(problem) => return fail(problem),
     };
     SYNC.write().busy = true;
     spawn_forever(async move {
         let result = read(board, key).await;
         match result {
             Ok(snapshot) => apply(snapshot),
-            Err(problem) => SYNC.write().problem = Some(problem),
+            Err(problem) => fail(problem),
         }
         SYNC.write().busy = false;
     });
@@ -564,12 +658,13 @@ async fn try_connect(address: &str, typed_key: &str) -> Result<(), Problem> {
 
 fn reset_view() {
     let view = *VIEW.peek();
-    *VIEW.write() = View { cursor: None, done_cursor: None, ..view };
+    *VIEW.write() = View { cursor: None, ..view };
     close_pop();
     close_panel();
 }
 
-fn reset_plan(tickets: Vec<takt_core::types::Ticket>) {
+/// Ein anderes Board oder keines mehr: Abgehaktes und Ziele gelten nicht weiter. Die Einstellungen bleiben.
+fn reset_state(tickets: Vec<takt_core::types::Ticket>) {
     let settings = STATE.peek().settings.clone();
     *STATE.write() = PlanState::new(tickets, settings, Adjust::default());
     PAST.with_borrow_mut(Vec::clear);
@@ -641,18 +736,19 @@ pub fn leave() {
     if SYNC.peek().mode == Mode::Demo {
         load_log();
     }
-    reset_plan(Vec::new());
+    reset_state(Vec::new());
     *SYNC.write() = Sync::default();
     reset_view();
 }
 
 pub fn start_demo() {
     let time = system::now();
-    reset_plan(demo::tickets(time.date_naive()));
+    reset_state(demo::tickets(time.date_naive()));
     *LOG.write() = demo::log(time, &STATE.peek().settings);
     *CUT.write() = None;
     *SYNC.write() = Sync { mode: Mode::Demo, columns: demo::columns(), board_name: "Beispiel".into(), ..Sync::default() };
     settle_hues();
+    ensure_goals();
     reset_view();
 }
 
@@ -793,16 +889,17 @@ pub fn boot() {
         last_scan: saved.last_scan.and_then(|at| Local.timestamp_millis_opt(at).single()),
         ..Sync::default()
     };
-    *VIEW.write() = View { face: saved.face, span: saved.view, ..View::default() };
+    *VIEW.write() = View { span: saved.view, ..View::default() };
     SAVED.set(snapshot());
 
     if saved.mode == Mode::Demo && same_day {
         // Am selben Tag bleiben die Beispiele so, wie man sie verlassen hat. Nur die Uhr dazu entsteht neu.
         *LOG.write() = demo::log(time, &STATE.peek().settings);
+        ensure_goals();
     } else if saved.mode == Mode::Demo {
         // Beispiele sollen zu heute passen, nicht zu dem Tag, an dem man sie zuerst ansah.
         start_demo();
-        *VIEW.write() = View { face: saved.face, span: saved.view, ..View::default() };
+        *VIEW.write() = View { span: saved.view, ..View::default() };
     } else {
         load_log();
     }
@@ -820,7 +917,8 @@ pub fn boot() {
             }
         });
     }
-    // Beim Öffnen immer frisch lesen; die Uhr übernimmt danach die regelmäßigen Abgleiche.
+    // Beim Öffnen immer frisch lesen; die Uhr übernimmt danach die regelmäßigen Abgleiche. Aus dem, was dabei
+    // herauskommt, entstehen die Ziele für heute, falls es noch keine gibt.
     scan();
     // Ein früher geladenes Setup hat seine Arbeit getan.
     let _ = std::fs::remove_dir_all(update_folder());
@@ -834,20 +932,36 @@ pub fn boot() {
     });
 }
 
+/// Ein neuer Tag hat begonnen: Die Ziele von gestern halten fest, was erreicht wurde, die von heute entstehen aus
+/// einem frisch gelesenen Board. Gelesen wird wie beim Start auch dann, wenn sonst nur von Hand aktualisiert wird.
+fn turn_day(now: Moment) {
+    if NOW.peek().date == now.date {
+        return;
+    }
+    STATE.write().start_day(now.date);
+    PAST.with_borrow_mut(Vec::clear);
+    let view = *VIEW.peek();
+    *VIEW.write() = View { cursor: None, ..view };
+    *NOW.write() = now;
+    if SYNC.peek().mode == Mode::Live {
+        // Läuft schon ein Lesen, sorgt das für die Ziele.
+        scan();
+    } else {
+        // Die Beispiele haben kein Board zum Lesen.
+        ensure_goals();
+    }
+}
+
 fn tick() {
     let time = system::now();
     let now = moment_of(time);
     *TIME.write() = time;
     check_alive(time);
+    pause_for_fixed(time);
     show_badge();
     if *NOW.peek() != now {
-        if NOW.peek().date != now.date {
-            STATE.write().start_day(now.date);
-            PAST.with_borrow_mut(Vec::clear);
-            let view = *VIEW.peek();
-            *VIEW.write() = View { cursor: None, done_cursor: None, ..view };
-        }
-        *NOW.write() = now;
+        turn_day(now);
+        set_now(now);
         if LOG.peek().running().is_some() && SYNC.peek().mode != Mode::Demo {
             files::save_alive(time);
         }
@@ -877,7 +991,6 @@ pub fn snapshot() -> String {
         version: 2,
         mode: sync.mode,
         view: view.span,
-        face: view.face,
         settings: state.settings.clone(),
         tickets: state.tickets.clone(),
         board_columns: sync.columns.clone(),

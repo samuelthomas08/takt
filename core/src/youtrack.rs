@@ -227,7 +227,7 @@ fn connection_problem(host: &str, error: &ureq::Error) -> Problem {
 
 const AGILE_FIELDS: &str = "name,estimationField(name,localizedName),columnSettings(field(name,localizedName),\
     columns(presentation,isResolved,ordinal,fieldValues(name,isResolved)))";
-const ISSUE_FIELDS: &str = "idReadable,summary,resolved,customFields(name,projectCustomField(field(name,localizedName)),\
+const ISSUE_FIELDS: &str = "idReadable,summary,resolved,created,customFields(name,projectCustomField(field(name,localizedName)),\
     value(name,localizedName,minutes,presentation,text))";
 
 #[derive(Deserialize, Default)]
@@ -285,7 +285,13 @@ struct Issue {
     id_readable: String,
     summary: Option<String>,
     resolved: Option<i64>,
+    created: Option<i64>,
     custom_fields: Vec<IssueField>,
+}
+
+/// YouTrack nennt Zeitpunkte in Millisekunden seit 1970. Es zählt der Tag, der hier am PC dann war.
+fn local_date(millis: i64) -> Option<NaiveDate> {
+    DateTime::from_timestamp_millis(millis).map(|time| time.with_timezone(&Local).date_naive())
 }
 
 #[derive(Deserialize, Default)]
@@ -333,7 +339,7 @@ impl IssueField {
     }
 
     fn date(&self) -> Option<NaiveDate> {
-        DateTime::from_timestamp_millis(self.value.as_i64()?).map(|time| time.with_timezone(&Local).date_naive())
+        local_date(self.value.as_i64()?)
     }
 }
 
@@ -385,11 +391,13 @@ fn snapshot(agile: Agile, issues: Vec<Issue>, estimate_field: &str) -> Snapshot 
             title: issue.summary.clone().unwrap_or_default().trim().into(),
             column: column_of(issue),
             resolved: issue.resolved.is_some(),
+            resolved_on: issue.resolved.and_then(local_date),
             priority: issue.read(PRIORITY, IssueField::text),
             estimate: issue.estimate(estimate_field, agile.estimation_field.as_ref()),
             spent: issue.read(SPENT, IssueField::minutes),
             due: issue.read(DUE, IssueField::date),
             board_index: 0,
+            created: issue.created.and_then(local_date),
         })
         .collect();
     // Was in keiner Spalte steht, zeigt auch YouTrack nicht auf dem Board.
@@ -463,7 +471,7 @@ mod tests {
     fn liest_spalten_und_tickets() {
         let issues = json!([
             {
-                "idReadable": "WEB-7", "summary": " Suche ", "resolved": null,
+                "idReadable": "WEB-7", "summary": " Suche ", "resolved": null, "created": 1764417600000_i64,
                 "customFields": [
                     field("State", json!({ "name": "In Progress", "localizedName": "In Arbeit" })),
                     field("Priority", json!({ "name": "Critical", "localizedName": "Kritisch" })),
@@ -487,17 +495,21 @@ mod tests {
                     title: "Suche".into(),
                     column: Some("In Progress".into()),
                     resolved: false,
+                    resolved_on: None,
                     priority: Some("Kritisch".into()),
                     estimate: Some(150),
                     spent: Some(45),
                     due: NaiveDate::from_ymd_opt(2025, 12, 19),
                     board_index: 0,
+                    created: NaiveDate::from_ymd_opt(2025, 11, 29),
                 },
                 Ticket {
                     id: "WEB-8".into(),
                     title: "Export".into(),
                     column: Some("Fertig".into()),
                     resolved: true,
+                    // Der Zeitstempel liegt am Mittag, der Tag stimmt also in jeder Zeitzone bis auf die äußersten.
+                    resolved_on: NaiveDate::from_ymd_opt(2025, 12, 19),
                     board_index: 1,
                     ..Ticket::default()
                 },

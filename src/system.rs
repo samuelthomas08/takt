@@ -46,7 +46,7 @@ pub fn data_folder() -> PathBuf {
     test_folder().unwrap_or_else(|| roaming.join("Takt"))
 }
 
-/// Der Ordner der früheren Fassung, die noch „Tagwerk“ hieß. Von dort kommen beim ersten Start Einstellungen und Plan.
+/// Der Ordner der früheren Fassung, die noch „Tagwerk“ hieß. Von dort kommen beim ersten Start Einstellungen und Zeiten.
 pub fn former_folder() -> PathBuf {
     let roaming = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default();
     test_folder().unwrap_or(roaming).join("Tagwerk")

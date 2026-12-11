@@ -160,9 +160,6 @@ pub fn Segmented<T: Clone + PartialEq + 'static>(
     value: T,
     onchange: EventHandler<T>,
     #[props(into, default)] class: String,
-    /// Ein Punkt an dieser Auswahl zeigt: Dort läuft gerade etwas.
-    #[props(default)]
-    live: Option<T>,
 ) -> Element {
     rsx! {
         div { role: "group", aria_label: label, class: merge("seg relative inline-flex rounded-[11px] bg-ink/6 p-[3px]", &class),
@@ -179,9 +176,6 @@ pub fn Segmented<T: Clone + PartialEq + 'static>(
                         move |_| onchange.call(option.clone())
                     },
                     "{text}"
-                    if live.as_ref() == Some(&option) {
-                        span { class: "size-1.5 rounded-full bg-accent", aria_label: "läuft" }
-                    }
                 }
             }
         }
@@ -244,7 +238,7 @@ pub fn Rolling(#[props(into)] text: String, #[props(into, default)] class: Strin
 
 /// Priorität als kleines Zeichen; Normal bleibt unmarkiert, damit Besonderes auffällt.
 #[component]
-pub fn Priority(value: Option<String>, #[props(default)] always: bool, #[props(into, default)] class: String) -> Element {
+pub fn Priority(value: Option<String>, #[props(default)] always: bool) -> Element {
     let rank = priority_rank(value.as_deref());
     let Some(value) = value.filter(|_| rank != 3 || always) else { return rsx! {} };
     let shape = match rank {
@@ -254,7 +248,7 @@ pub fn Priority(value: Option<String>, #[props(default)] always: bool, #[props(i
         _ => icons::CHEVRON_DOWN,
     };
     rsx! {
-        span { title: "Priorität: {value}", class: "inline-flex shrink-0 {class}",
+        span { title: "Priorität: {value}", class: "inline-flex shrink-0",
             Icon { shape, class: if rank <= 1 { "size-4 text-signal" } else { "size-4" }, stroke: 2.4 }
         }
     }

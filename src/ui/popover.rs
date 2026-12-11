@@ -2,16 +2,17 @@
 
 use chrono::NaiveDate;
 use dioxus::prelude::*;
-use takt_core::planner::{Interval, Source};
+use takt_core::goals::is_open;
 use takt_core::time::{clock, duration, parse_clock, relative_day};
 use takt_core::track::{Block, Work};
 use takt_core::types::Minute;
 use takt_core::view::due_label;
+use takt_core::workday::Interval;
 
+use super::done::upper;
 use super::parts::{Button, INPUT, Icon, Priority, Variant, merge};
-use super::side::upper;
 use super::{icons, typing};
-use crate::store::{self, Face, LOG, NOW, PLAN, Panel, Pick, Pop, PopSide, SELECTED, STATE, VIEW};
+use crate::store::{self, LOG, NOW, Panel, Pick, Pop, PopSide, SELECTED, STATE};
 use crate::system;
 
 pub fn Popover() -> Element {
@@ -91,11 +92,12 @@ fn Fact(name: &'static str, children: Element) -> Element {
 #[component]
 fn Ticket(id: String) -> Element {
     let now = NOW();
-    let (state, plan) = (STATE.read(), PLAN.read());
+    let state = STATE.read();
     let Some(ticket) = state.tickets.iter().find(|ticket| ticket.id == id) else { return rsx! {} };
     let done = state.adjust.done.contains_key(&id);
-    let pinned = state.adjust.pins.contains_key(&id);
-    let effort = plan.effort.get(&id).copied().filter(|_| !done);
+    let goal = state.goals_of(now.date).iter().any(|goal| goal.id == id);
+    // Ein Ziel wird nur, was noch offen ist.
+    let addable = !goal && is_open(ticket, &state.settings, &state.adjust);
     // „fällig morgen“ steht hier unter „Termin“, also reicht „morgen“.
     let due = ticket.due.map(|due| due_label(due, now.date)).map(|(text, urgent)| (text.replace("fällig ", ""), urgent));
     let work = Work::new(&ticket.id, &ticket.title);
@@ -103,19 +105,12 @@ fn Ticket(id: String) -> Element {
         let log = LOG.read();
         (log.spent_on(&work, system::now()), log.running().is_some_and(|running| running.work.same(&work)))
     };
-    let plans = VIEW().face == Face::Plan;
-    // „1 Tag“ ist so lang wie ein Arbeitstag ohne Pausen.
-    let day = plan.days.iter().skip(1).find(|day| day.workday).map_or(480, |day| day.capacity);
     let act = |action: fn(&str)| {
         let id = id.clone();
         move |_: MouseEvent| {
             store::close_pop();
             action(&id);
         }
-    };
-    let plan_to = |minutes: Minute| {
-        let id = id.clone();
-        move |_: MouseEvent| store::set_planned(&id, minutes)
     };
 
     rsx! {
@@ -161,74 +156,28 @@ fn Ticket(id: String) -> Element {
             }
         }
 
-        if let Some(effort) = effort.filter(|_| plans) {
-            section { class: "mt-5 rounded-xl bg-ink/4 p-3.5", aria_label: "Planzeit",
-                div { class: "flex items-center justify-between",
-                    span { class: "text-sm", "Noch eingeplant" }
-                    div { class: "flex items-center gap-1",
-                        Step { icon: icons::MINUS, label: "15 Minuten weniger", disabled: effort.minutes <= 15, onclick: plan_to(effort.minutes - 15) }
-                        span { class: "min-w-[84px] text-center text-[15px] font-semibold tabular-nums", "{duration(effort.minutes)}" }
-                        Step { icon: icons::PLUS, label: "15 Minuten mehr", onclick: plan_to(effort.minutes + 15) }
-                    }
-                }
-                div { class: "mt-2.5 grid grid-cols-5 gap-1.5",
-                    for (minutes, name) in [(30, duration(30)), (60, duration(60)), (120, duration(120)), (240, duration(240)), (day, "1 Tag".into())] {
-                        button {
-                            key: "{name}",
-                            r#type: "button",
-                            class: "h-8 rounded-lg border text-[13px] font-medium transition active:scale-95",
-                            class: if effort.minutes == minutes { "border-accent bg-tint text-accent-ink" } else { "border-line bg-card hover:border-ink/25" },
-                            onclick: plan_to(minutes),
-                            "{name}"
-                        }
-                    }
-                }
-                p { class: "mt-2.5 text-[13px] text-soft",
-                    if effort.over {
-                        "Die Schätzung ist aufgebraucht, das Ticket aber noch offen."
-                    } else if effort.source == Source::Default {
-                        "In YouTrack fehlt eine Schätzung, deshalb diese Annahme."
-                    } else if effort.source == Source::Local {
-                        "Von dir gesetzt. Gilt, bis sich die Schätzung in YouTrack ändert."
-                    } else {
-                        "Schätzung abzüglich dessen, was erfasst oder gestoppt ist."
-                    }
-                }
-            }
-        }
-
         div { class: "mt-5 grid grid-cols-2 gap-2",
             if done {
                 Button { class: "col-span-2", onclick: act(store::reopen),
                     Icon { shape: icons::UNDO, class: "size-4" }
                     "Wieder öffnen"
                 }
-            } else if plans {
-                ClockButton { work: work.clone(), running: clock_on }
-                Button { onclick: act(store::complete),
-                    Icon { shape: icons::CHECK, class: "size-4", stroke: 2.5 }
-                    "Erledigt"
-                }
-                Button { onclick: act(store::front),
-                    Icon { shape: icons::ZAP, class: "size-4" }
-                    "Als Nächstes"
-                }
-                if pinned {
-                    Button { onclick: act(store::unpin),
-                        Icon { shape: icons::PIN_OFF, class: "size-4" }
-                        "Zeit lösen"
-                    }
-                }
-                Button { variant: Variant::Ghost, class: if pinned { "col-span-2 text-soft" } else { "text-soft" }, onclick: act(store::hide),
-                    Icon { shape: icons::EYE_OFF, class: "size-4" }
-                    "Nicht einplanen"
-                }
             } else {
-                // Auf der Seite „Gemacht“ geht es nur um die Uhr, nicht um den Plan.
                 ClockButton { work: work.clone(), running: clock_on }
                 Button { onclick: act(store::complete),
                     Icon { shape: icons::CHECK, class: "size-4", stroke: 2.5 }
                     "Erledigt"
+                }
+            }
+            if addable {
+                Button { class: "col-span-2", onclick: act(store::add_goal),
+                    Icon { shape: icons::PLUS, class: "size-4" }
+                    "Ziel für heute"
+                }
+            } else if goal {
+                Button { variant: Variant::Ghost, class: "col-span-2 text-soft", onclick: act(store::remove_goal),
+                    Icon { shape: icons::X, class: "size-4" }
+                    "Kein Ziel mehr"
                 }
             }
         }
@@ -259,20 +208,6 @@ fn ClockButton(work: Work, running: bool) -> Element {
                 Icon { shape: icons::PLAY, class: "size-4" }
                 "Uhr starten"
             }
-        }
-    }
-}
-
-#[component]
-fn Step(icon: &'static str, label: &'static str, #[props(default)] disabled: bool, onclick: EventHandler<MouseEvent>) -> Element {
-    rsx! {
-        button {
-            r#type: "button",
-            aria_label: label,
-            disabled,
-            class: "grid size-8 place-items-center rounded-lg transition hover:bg-ink/8 active:scale-90 disabled:opacity-30",
-            onclick: move |event| onclick.call(event),
-            Icon { shape: icon, class: "size-4", stroke: 2.2 }
         }
     }
 }

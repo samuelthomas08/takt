@@ -1,69 +1,11 @@
-//! Was die Oberfläche aus Plan und Zeiten abliest: was gerade gilt, was als Nächstes kommt, kurze Texte.
+//! Was die Oberfläche aus den gestoppten Zeiten abliest: kurze Texte, Summen und die Tage einer Woche.
 
 use chrono::{Datelike, NaiveDate};
 
-use crate::planner::{DayPlan, FixedSlot, Plan, Segment, is_workday};
 use crate::time::{add_days, clock, duration, monday_of, relative_day};
 use crate::track::{Block, TimeLog, totals};
 use crate::types::{Minute, Moment, Settings};
-
-/// In welchem Abschnitt des Tages man gerade ist
-#[derive(Clone, Debug, PartialEq)]
-pub enum Phase {
-    /// Arbeitszeit
-    Work,
-    /// Eine feste Zeit wie die Mittagspause
-    Fixed(FixedSlot),
-    Before,
-    Over,
-    /// Heute ist kein Arbeitstag.
-    Off,
-}
-
-pub fn phase_of(plan: &Plan, now: Moment, settings: &Settings) -> Phase {
-    let day = &plan.days[0];
-    if !day.workday {
-        Phase::Off
-    } else if let Some(slot) = day.fixed.iter().find(|f| f.start <= now.minute && now.minute < f.end) {
-        Phase::Fixed(slot.clone())
-    } else if now.minute >= settings.work_end {
-        Phase::Over
-    } else if now.minute < settings.work_start {
-        Phase::Before
-    } else {
-        Phase::Work
-    }
-}
-
-/// Womit es weitergeht: das erste Ticket im Plan, auf dem die Uhr nicht schon läuft.
-pub fn next_of(plan: &Plan) -> Option<&Segment> {
-    plan.segments().find(|s| !s.running)
-}
-
-/// Heute, solange Arbeitszeit ist, sonst der nächste Arbeitstag.
-pub fn start_index(plan: &Plan, now: Moment, settings: &Settings) -> usize {
-    usize::from(plan.days.len() > 1 && (!plan.days[0].workday || now.minute >= settings.work_end))
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct QueueRow {
-    pub segment: Segment,
-    pub minutes: Minute,
-}
-
-/// Die Liste „Danach“: jedes Ticket einmal, dort wo es beginnt, mit seiner ganzen Planzeit.
-/// Das Ticket der laufenden Uhr und `shown`, das schon oben in der Karte steht, fehlen.
-pub fn queue_of(plan: &Plan, shown: Option<&str>) -> Vec<(NaiveDate, Vec<QueueRow>)> {
-    let mut rows: Vec<QueueRow> = Vec::new();
-    for segment in plan.segments().filter(|s| !s.running && shown != Some(s.id.as_str())) {
-        match rows.iter_mut().find(|row| row.segment.id == segment.id) {
-            Some(row) => row.minutes += segment.end - segment.start,
-            None => rows.push(QueueRow { segment: segment.clone(), minutes: segment.end - segment.start }),
-        }
-    }
-    let group = |day: &DayPlan| (day.date, rows.iter().filter(|r| r.segment.date == day.date).cloned().collect::<Vec<_>>());
-    plan.days.iter().map(group).filter(|(_, rows)| !rows.is_empty()).collect()
-}
+use crate::workday::is_workday;
 
 fn tickets(count: usize) -> String {
     format!("{count} Ticket{}", if count == 1 { "" } else { "s" })
@@ -74,33 +16,6 @@ fn distinct<'a>(ids: impl Iterator<Item = &'a str>) -> usize {
     seen.sort_unstable();
     seen.dedup();
     seen.len()
-}
-
-/// Ein Satz, der den geplanten Tag zusammenfasst.
-pub fn summary_of(day: &DayPlan, plan: &Plan, now: Moment) -> String {
-    if !day.workday {
-        return "Heute ist kein Arbeitstag.".into();
-    }
-    let is_today = day.date == now.date;
-    let count = distinct(day.segments.iter().map(|s| s.id.as_str()));
-    let (Some(first), Some(end)) = (day.segments.first(), day.segments.iter().map(|s| s.end).max()) else {
-        return if is_today { "Für heute ist nichts mehr eingeplant." } else { "Noch nichts eingeplant." }.into();
-    };
-    if !is_today {
-        return format!("{}, {} bis {}.", tickets(count), clock(first.start), clock(end));
-    }
-
-    let here = |id: &str| day.segments.iter().any(|s| s.id == id);
-    let later = plan.days.iter().skip(1).find(|d| d.segments.iter().any(|s| !here(&s.id)));
-    let rest = plan.effort.keys().filter(|id| !here(id)).count();
-    let more = match later {
-        Some(later) if rest > 0 => {
-            let follows = if rest == 1 { "Ein weiteres folgt".into() } else { format!("{rest} weitere folgen") };
-            format!(" {follows} ab {}.", relative_day(later.date, now.date))
-        }
-        _ => String::new(),
-    };
-    format!("Noch {}, voraussichtlich fertig um {}.{more}", tickets(count), clock(end))
 }
 
 /// Ein Satz zu dem, was an einem Tag gestoppt wurde.
@@ -172,9 +87,8 @@ mod tests {
     use chrono::{Local, TimeZone};
 
     use super::*;
-    use crate::planner::{Interval, build_plan};
     use crate::track::Work;
-    use crate::types::{Adjust, Clock, PlanState, Ticket};
+    use crate::workday::Interval;
 
     fn date(day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
@@ -182,54 +96,6 @@ mod tests {
 
     fn at(hour: Minute, minute: Minute) -> Moment {
         Moment { date: date(10), minute: hour * 60 + minute }
-    }
-
-    fn state() -> PlanState {
-        let ticket = |id: &str, estimate| Ticket { id: id.into(), estimate: Some(estimate), ..Ticket::default() };
-        PlanState::new(vec![ticket("A", 120), ticket("B", 180), ticket("C", 480)], Settings::default(), Adjust::default())
-    }
-
-    #[test]
-    fn weiss_in_welchem_abschnitt_des_tages_man_ist() {
-        let state = state();
-        let kind = |now| {
-            let plan = build_plan(&state, &Clock::default(), now);
-            let phase = match phase_of(&plan, now, &state.settings) {
-                Phase::Fixed(slot) => slot.title,
-                other => format!("{other:?}"),
-            };
-            format!("{phase}, dann {}", next_of(&plan).map_or("nichts", |next| next.id.as_str()))
-        };
-        assert_eq!(kind(at(7, 30)), "Before, dann A");
-        assert_eq!(kind(at(9, 0)), "Work, dann A");
-        assert_eq!(kind(at(12, 30)), "Pause, dann A");
-        assert_eq!(kind(at(17, 0)), "Over, dann A");
-        let plan = build_plan(&state, &Clock::default(), at(9, 0));
-        assert_eq!((start_index(&plan, at(16, 59), &state.settings), start_index(&plan, at(17, 0), &state.settings)), (0, 1));
-    }
-
-    #[test]
-    fn nennt_als_naechstes_nie_das_ticket_der_laufenden_uhr() {
-        let clock = Clock { tracked: [("A".to_string(), 30)].into(), running: Some(("A".into(), at(8, 30))), latest: None };
-        let plan = build_plan(&state(), &clock, at(9, 0));
-        assert_eq!(next_of(&plan).map(|next| next.id.as_str()), Some("B"));
-    }
-
-    #[test]
-    fn listet_was_danach_kommt() {
-        let plan = build_plan(&state(), &Clock::default(), at(8, 0));
-        let rows = |shown| -> Vec<_> {
-            let queue = queue_of(&plan, shown);
-            queue
-                .iter()
-                .map(|(day, rows)| (day.day(), rows.iter().map(|r| (r.segment.id.clone(), r.minutes)).collect::<Vec<_>>()))
-                .collect()
-        };
-        // B verteilt sich um die Pause und steht trotzdem nur einmal da, mit seiner ganzen Zeit.
-        assert_eq!(rows(Some("A")), [(10, vec![("B".to_string(), 180), ("C".to_string(), 480)])]);
-        assert_eq!(rows(None)[0].1[0], ("A".to_string(), 120));
-        assert_eq!(summary_of(&plan.days[0], &plan, at(8, 0)), "Noch 3 Tickets, voraussichtlich fertig um 17:00.");
-        assert_eq!(summary_of(&plan.days[1], &plan, at(8, 0)), "1 Ticket, 08:00 bis 14:00.");
     }
 
     #[test]

@@ -1,6 +1,5 @@
-//! Die Oberfläche: Startseite oder Planer, darüber Ticketfenster, Dialoge und Meldungen.
+//! Die Oberfläche: Startseite oder die Seite mit Uhr, Zielen und Kalender, darüber Ticketfenster, Dialoge und Meldungen.
 
-mod calendar;
 mod done;
 mod head;
 mod icons;
@@ -11,20 +10,19 @@ mod record;
 mod search;
 mod settings;
 pub mod setup;
-mod side;
 
 use std::cell::Cell;
 
 use chrono::NaiveDate;
 use dioxus::prelude::*;
 use parts::{Button, Icon, IconButton, Mark, Segmented, Variant};
-use takt_core::planner::is_workday;
 use takt_core::time::{add_days, monday_of};
 use takt_core::types::HUES;
-use takt_core::view::{ago_label, start_index, week_dates};
+use takt_core::view::{ago_label, week_dates};
+use takt_core::workday::is_workday;
 use takt_core::youtrack::{Board, ProblemKind};
 
-use crate::store::{self, Face, LOG, Mode, NOW, PANEL, PLAN, Panel, SELECTED, STATE, SYNC, Span, TOAST, Tab, VIEW};
+use crate::store::{self, LOG, Mode, NOW, PANEL, Panel, SELECTED, STATE, SYNC, Span, TOAST, Tab, VIEW};
 use crate::system;
 use crate::window::Controls;
 
@@ -45,25 +43,10 @@ pub static SHOWN: GlobalMemo<Shown> = Memo::global(|| {
     let (view, now) = (VIEW(), NOW());
     let state = STATE.read();
     let week = view.span == Span::Week;
-    if view.face == Face::Plan {
-        // Der Plan reicht von heute drei Wochen voraus: ein Tag oder fünf Arbeitstage davon.
-        let plan = PLAN.read();
-        let first = start_index(&plan, now, &state.settings);
-        let index = view.cursor.and_then(|date| plan.days.iter().position(|day| day.date == date)).unwrap_or(first);
-        let step = if week { 5 } else { 1 };
-        let cursor_at = |target: usize| (target != first).then(|| plan.days[target].date);
-        return Shown {
-            dates: plan.days.iter().skip(index).take(step).map(|day| day.date).collect(),
-            is_start: index == first,
-            back: (index > 0).then(|| if index < step { None } else { cursor_at(index - step) }),
-            forward: (index + step < plan.days.len()).then(|| cursor_at(index + step)),
-        };
-    }
-
     // Gemachtes reicht beliebig weit zurück, aber nie in die Zukunft.
     let log = LOG.read();
     let today = now.date;
-    let date = view.done_cursor.unwrap_or(today).min(today);
+    let date = view.cursor.unwrap_or(today).min(today);
     if week {
         let this_week = monday_of(date) == monday_of(today);
         let next = add_days(date, 7);
@@ -80,14 +63,10 @@ pub static SHOWN: GlobalMemo<Shown> = Memo::global(|| {
     Shown { dates: vec![date], is_start: date == today, back: before.map(Some), forward: after.map(|day| (day != today).then_some(day)) }
 });
 
-/// Blättert in der Seite, die gerade offen ist.
+/// Blättert zu einem anderen Tag oder einer anderen Woche.
 pub fn go(to: Cursor) {
     store::close_pop();
-    let mut view = VIEW.write();
-    match view.face {
-        Face::Plan => view.cursor = to,
-        Face::Done => view.done_cursor = to,
-    }
+    VIEW.write().cursor = to;
 }
 
 /// Öffnet einen Tag in der Tagesansicht.
@@ -136,7 +115,7 @@ fn keys(event: KeyboardEvent) {
     };
     if key == Key::Escape {
         // Erst das, was gerade in der Hand liegt, dann das kleinste offene Fenster
-        if calendar::cancel() || record::cancel() {
+        if record::cancel() {
         } else if SELECTED.peek().is_some() {
             store::close_pop();
         } else {
@@ -197,7 +176,7 @@ pub fn App() -> Element {
             if mode() == Mode::New {
                 onboarding::Onboarding {}
             } else {
-                Planner { inert: panel.is_some() }
+                Page { inert: panel.is_some() }
                 popover::Popover {}
                 if let Some(Panel::Settings(tab)) = panel {
                     settings::SettingsDialog { tab }
@@ -212,15 +191,11 @@ pub fn App() -> Element {
     }
 }
 
+/// Links die Uhr, die Ziele und die Tickets, rechts der Kalender mit dem, was gestoppt wurde
 #[component]
-fn Planner(inert: bool) -> Element {
+fn Page(inert: bool) -> Element {
     let view = VIEW();
     let shown = SHOWN();
-    let running = use_memo(|| LOG.read().running().is_some());
-    let switch_face = move |face| {
-        store::close_pop();
-        VIEW.write().face = face;
-    };
     rsx! {
         div { class: "flex h-full", inert: if inert { "true" },
             aside { class: "flex w-[352px] shrink-0 flex-col bg-side max-[1120px]:w-[300px]",
@@ -228,26 +203,12 @@ fn Planner(inert: bool) -> Element {
                     Mark { class: "size-[22px] shrink-0" }
                     if system::test_folder().is_some() {
                         // Ein Lauf mit eigenem Ordner und gestellter Uhr soll niemand für die echte App halten.
-                        span { class: "text-[15px] font-semibold tracking-[-0.01em] text-signal-ink max-[1120px]:hidden", "Testlauf" }
+                        span { class: "text-[15px] font-semibold tracking-[-0.01em] text-signal-ink", "Testlauf" }
                     } else {
-                        span { class: "text-[15px] font-semibold tracking-[-0.01em] max-[1120px]:hidden", "Takt" }
-                    }
-                    span { class: "flex-1" }
-                    Segmented {
-                        label: "Seite",
-                        options: vec![(Face::Done, "Gemacht"), (Face::Plan, "Geplant")],
-                        value: view.face,
-                        live: running().then_some(Face::Done),
-                        onchange: switch_face,
+                        span { class: "text-[15px] font-semibold tracking-[-0.01em]", "Takt" }
                     }
                 }
-                div { class: "min-h-0 flex-1 overflow-y-auto px-4 pb-6",
-                    if view.face == Face::Plan {
-                        side::Side {}
-                    } else {
-                        done::Side {}
-                    }
-                }
+                div { class: "min-h-0 flex-1 overflow-y-auto px-4 pb-6", done::Side {} }
             }
             main { class: "flex min-w-0 flex-1 flex-col",
                 header { class: "drag beside-controls flex h-13 shrink-0 items-center gap-1 pl-8",
@@ -264,13 +225,8 @@ fn Planner(inert: bool) -> Element {
                     IconButton { icon: icons::SETTINGS, label: "Einstellungen", keys: "Strg ,", onclick: move |_| store::open_panel(Panel::Settings(Tab::Time)) }
                 }
                 Banner {}
-                if view.face == Face::Plan {
-                    head::PlanHead { dates: shown.dates.clone() }
-                    calendar::Timeline { dates: shown.dates.clone(), week: view.span == Span::Week }
-                } else {
-                    head::DoneHead { dates: shown.dates.clone() }
-                    record::Record { dates: shown.dates.clone(), week: view.span == Span::Week }
-                }
+                head::DoneHead { dates: shown.dates.clone() }
+                record::Record { dates: shown.dates.clone(), week: view.span == Span::Week }
             }
         }
     }

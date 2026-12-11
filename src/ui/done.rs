@@ -1,31 +1,36 @@
-//! Die Seite „Gemacht“ links: die laufende Uhr, was gestoppt wurde, und woran es weitergehen kann.
+//! Die linke Spalte: die laufende Uhr, die Ziele des Tages, was gestoppt wurde, und woran es weitergehen kann.
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, NaiveDate};
 use dioxus::prelude::*;
 use takt_core::fields::ticket_role;
-use takt_core::planner::{is_closed, sort_tickets};
+use takt_core::goals::{is_closed, is_open, is_reached, sort_tickets};
 use takt_core::time::{clock, duration, moment_of, relative_day, short_duration, weekday_short};
 use takt_core::track::{Total, Work, totals};
-use takt_core::types::{ColumnRole, Minute, Ticket};
+use takt_core::types::{ColumnRole, Goal, Minute, Ticket};
 use takt_core::view::{countdown, due_label, stopwatch, tracked, week_number};
 
 use super::parts::{Button, Icon, Priority, Rolling, Variant};
-use super::side::{Folded, Restore, upper};
 use super::{SHOWN, icons};
 use crate::store::{self, CUT, LOG, NOW, Panel, Pick, Pop, PopSide, SELECTED, STATE, SYNC, Selected, Span, TIME, VIEW};
 use crate::system;
+
+pub fn upper(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or(String::new(), |first| first.to_uppercase().chain(chars).collect())
+}
 
 pub fn Side() -> Element {
     rsx! {
         Clock {}
         CutNotice {}
+        Goals {}
         Totals {}
         Launcher {}
     }
 }
 
-/// Die laufende Uhr, auf beiden Seiten dieselbe Karte. Steht sie, zeigt die Karte hier, was heute zusammengekommen ist.
-pub fn Clock() -> Element {
+/// Die laufende Uhr. Steht sie, zeigt die Karte, was heute zusammengekommen ist.
+fn Clock() -> Element {
     let now = NOW();
     let (state, log) = (STATE.read(), LOG.read());
     let Some(running) = log.running() else {
@@ -187,6 +192,111 @@ fn CutNotice() -> Element {
     }
 }
 
+/// Die Ziele des gezeigten Tages: was Takt vorgeschlagen und was man sich selbst vorgenommen hat. Die Woche zeigt die
+/// von heute. Ändern lassen sich nur die von heute, an vergangenen Tagen steht, was aus ihnen wurde.
+fn Goals() -> Element {
+    let today = NOW().date;
+    let dates = SHOWN().dates;
+    let week = VIEW().span == Span::Week;
+    let state = STATE.read();
+    let shown = if week { dates.contains(&today).then_some(today) } else { dates.first().copied() };
+    // Ein vergangener Tag ohne Ziele zeigt nichts. Heute steht dann da, wie man zu welchen kommt.
+    let Some(date) = shown.filter(|date| *date == today || !state.goals_of(*date).is_empty()) else { return rsx! {} };
+    let goals = state.goals_of(date).to_vec();
+    let reached = goals.iter().filter(|goal| is_reached(goal, &state)).count();
+    rsx! {
+        section { aria_label: "Ziele", class: "mt-6",
+            div { class: HEAD,
+                h2 { class: "text-sm font-semibold", "Ziele {relative_day(date, today)}" }
+                if !goals.is_empty() {
+                    span { class: "text-[13px] text-soft tabular-nums", "{reached} von {goals.len()} erreicht" }
+                }
+            }
+            if goals.is_empty() {
+                p { class: "px-2 text-[13px] text-pretty text-soft",
+                    "Für heute steht noch kein Ziel. Öffne ein Ticket und wähle „Ziel für heute“, oder lass dir welche vorschlagen."
+                }
+                Button { class: "mt-3 ml-2 h-8 px-3", onclick: move |_| store::propose_goals(), "Ziele vorschlagen" }
+            }
+            ul {
+                for goal in goals {
+                    GoalRow { key: "{goal.id}", goal, date }
+                }
+            }
+        }
+    }
+}
+
+/// Ein Ziel in der Liste. Heute und noch offen ist es eine Zeile wie in den Listen des Boards, mit dem Knopf für die
+/// Uhr und einem zum Abhaken. Sonst steht da, was aus ihm wurde.
+#[component]
+fn GoalRow(goal: Goal, date: NaiveDate) -> Element {
+    let today = NOW().date;
+    let state = STATE.read();
+    let ticket = state.tickets.iter().find(|ticket| ticket.id == goal.id);
+    let reached = is_reached(&goal, &state);
+    if let Some(ticket) = ticket.filter(|_| date == today && !reached) {
+        let running = LOG.read().running().is_some_and(|running| running.work.same(&Work::new(&ticket.id, &ticket.title)));
+        return rsx! {
+            OpenRow { ticket: ticket.clone(), running, goal: true }
+        };
+    }
+    let id = goal.id.clone();
+    // Was nicht mehr auf dem Board steht, trägt den Titel von damals.
+    let title = ticket.map_or(&goal.title, |ticket| &ticket.title).clone();
+    let known = ticket.is_some();
+    let key = format!("goal:{id}");
+    let open = known && SELECTED.read().as_ref().is_some_and(|selected| selected.key == key);
+    let selected = Selected { key, what: Pop::Ticket(id.clone()), side: PopSide::Right };
+    let outcome = match () {
+        () if reached => "erreicht",
+        () if date < today => "offen geblieben",
+        () => "nicht mehr auf dem Board",
+    };
+    rsx! {
+        li { class: "group relative", class: "{super::hue(&id)}",
+            button {
+                r#type: "button",
+                // Was nicht mehr auf dem Board steht, hat kein Ticketfenster.
+                disabled: !known,
+                class: "grid w-full grid-cols-[46px_minmax(0,1fr)_auto] gap-x-2 rounded-xl px-2 py-2 text-left transition-colors",
+                class: if open { "bg-ink/7" } else { "enabled:hover:bg-ink/5" },
+                style: if open { "anchor-name: --pop" },
+                onclick: move |event| {
+                    event.stop_propagation();
+                    store::toggle_pop(selected.clone());
+                },
+                if reached {
+                    span { class: "{START} row-span-2 self-center border-accent bg-tint text-accent-ink",
+                        Icon { shape: icons::CHECK, class: "size-3.5", stroke: 2.8 }
+                    }
+                } else {
+                    span { class: "{START} row-span-2 self-center border-dashed border-ink/25" }
+                }
+                span { class: "col-span-2 truncate text-sm leading-5 font-medium text-soft", "{title}" }
+                span { class: "mt-0.5 flex min-w-0 items-center gap-2 text-[13px] leading-5 whitespace-nowrap text-soft",
+                    super::parts::TicketId { id: id.clone() }
+                    span { class: "truncate", "{outcome}" }
+                }
+            }
+            // Heute noch offen und trotzdem hier: Das Ticket ist vom Board verschwunden. Das Ziel lässt sich nur noch streichen.
+            if date == today && !reached {
+                button {
+                    r#type: "button",
+                    aria_label: "{id} ist kein Ziel mehr",
+                    title: "Kein Ziel mehr",
+                    class: "absolute right-2 bottom-1.5 grid size-6 place-items-center rounded-full border-[1.5px] border-ink/30 bg-card opacity-0 transition group-hover:opacity-100 hover:border-accent hover:bg-accent hover:text-white focus-visible:opacity-100 active:scale-90",
+                    onclick: {
+                        let id = id.clone();
+                        move |_| store::remove_goal(&id)
+                    },
+                    Icon { shape: icons::X, class: "size-3.5", stroke: 2.8 }
+                }
+            }
+        }
+    }
+}
+
 /// Was an den gezeigten Tagen gestoppt wurde, je Ticket zusammengezählt
 fn Totals() -> Element {
     let now = NOW();
@@ -307,10 +417,11 @@ const START: &str = "grid size-8 shrink-0 place-items-center rounded-full border
 /// Womit es weitergehen kann: die offenen Tickets des Boards und Arbeit ohne Ticket
 fn Launcher() -> Element {
     let (state, log) = (STATE.read(), LOG.read());
-    let open = state.tickets.iter().filter(|ticket| !is_closed(ticket, &state.settings) && !state.adjust.done.contains_key(&ticket.id));
-    // Dieselbe Reihenfolge wie im Plan: Wichtiges und Fälliges zuerst, zusammengefasst nach Spalte.
+    let today = NOW.peek().date;
+    let open = state.tickets.iter().filter(|ticket| is_open(ticket, &state.settings, &state.adjust));
+    // Wichtiges und Fälliges zuerst, zusammengefasst nach Spalte
     let mut groups: Vec<(String, Vec<Ticket>)> = Vec::new();
-    for ticket in sort_tickets(open, &state, &store::clock_of(&log), NOW.peek().date) {
+    for ticket in sort_tickets(open, &state, &store::clock_of(&log), today) {
         let column = ticket.column.clone().unwrap_or_else(|| "Ohne Spalte".to_string());
         match groups.iter_mut().find(|(name, _)| *name == column) {
             Some((_, tickets)) => tickets.push(ticket.clone()),
@@ -333,6 +444,8 @@ fn Launcher() -> Element {
     }
     let on_board = |id: &&String| state.tickets.iter().any(|ticket| ticket.id == **id && !is_closed(ticket, &state.settings));
     let runs = |work: &Work| running.as_ref().is_some_and(|running| running.same(work));
+    // Was heute noch kein Ziel ist, lässt sich aus der Liste heraus dazu machen.
+    let is_goal = |ticket: &Ticket| state.goals_of(today).iter().any(|goal| goal.id == ticket.id);
     rsx! {
         for (column, tickets) in groups {
             section { key: "{column}", class: "mt-6",
@@ -342,7 +455,7 @@ fn Launcher() -> Element {
                 }
                 ul {
                     for ticket in tickets {
-                        OpenRow { key: "{ticket.id}", running: runs(&Work::new(&ticket.id, &ticket.title)), ticket }
+                        OpenRow { key: "{ticket.id}", running: runs(&Work::new(&ticket.id, &ticket.title)), addable: !is_goal(&ticket), ticket }
                     }
                 }
             }
@@ -390,21 +503,33 @@ fn Launcher() -> Element {
             }
         }
 
-        Folded { title: "Von dir abgehakt", ids: state.adjust.done.keys().filter(on_board).cloned().collect::<Vec<_>>(), restore: Restore::Reopen }
+        Folded { title: "Von dir abgehakt", ids: state.adjust.done.keys().filter(on_board).cloned().collect::<Vec<_>>() }
     }
 }
 
+/// Ein offenes Ticket mit dem Knopf für die Uhr davor. Beim Überfahren erscheint rechts ein kleiner Knopf: unter den
+/// Zielen hakt er das Ticket ab, in den Listen des Boards macht er es zum Ziel für heute.
 #[component]
-fn OpenRow(ticket: Ticket, running: bool) -> Element {
+fn OpenRow(
+    ticket: Ticket,
+    running: bool,
+    /// Die Zeile steht unter den Zielen.
+    #[props(default)]
+    goal: bool,
+    /// Das Ticket ist heute noch kein Ziel und kann eines werden.
+    #[props(default)]
+    addable: bool,
+) -> Element {
     let today = NOW().date;
     let work = Work::new(&ticket.id, &ticket.title);
     let spent = LOG.read().spent_on(&work, system::now());
     let due = ticket.due.map(|due| due_label(due, today));
-    let key = format!("open:{}", ticket.id);
+    let key = format!("{}:{}", if goal { "goal" } else { "open" }, ticket.id);
     let open = SELECTED.read().as_ref().is_some_and(|selected| selected.key == key);
     let selected = Selected { key, what: Pop::Ticket(ticket.id.clone()), side: PopSide::Right };
+    let id = ticket.id.clone();
     rsx! {
-        li { class: "relative", class: "{super::hue(&ticket.id)}",
+        li { class: "group relative", class: "{super::hue(&ticket.id)}",
             button {
                 r#type: "button",
                 class: "grid w-full grid-cols-[46px_minmax(0,1fr)_auto] gap-x-2 rounded-xl px-2 py-2 text-left transition-colors",
@@ -427,7 +552,13 @@ fn OpenRow(ticket: Ticket, running: bool) -> Element {
                     }
                 }
                 if spent > 0 {
-                    span { class: "mt-0.5 text-[13px] leading-5 text-soft tabular-nums", title: "Bisher gestoppt", "{duration(spent)}" }
+                    span {
+                        class: "mt-0.5 text-[13px] leading-5 text-soft tabular-nums",
+                        // Macht dem kleinen Knopf Platz, der beim Überfahren an dieser Stelle erscheint.
+                        class: if goal || addable { "transition-opacity group-hover:opacity-0 group-has-[:focus-visible]:opacity-0" },
+                        title: "Bisher gestoppt",
+                        "{duration(spent)}"
+                    }
                 }
             }
             button {
@@ -437,6 +568,53 @@ fn OpenRow(ticket: Ticket, running: bool) -> Element {
                 class: if running { "border-accent bg-accent text-white" } else { "border-line bg-card text-soft hover:border-accent hover:bg-accent hover:text-white" },
                 onclick: move |_| start_or_pause(&work, running),
                 Icon { shape: if running { icons::PAUSE } else { icons::PLAY }, class: "size-3.5 fill-current", stroke: 1.5 }
+            }
+            if goal || addable {
+                button {
+                    r#type: "button",
+                    aria_label: if goal { "{id} erledigt" } else { "{id} als Ziel für heute" },
+                    title: if goal { "Erledigt" } else { "Ziel für heute" },
+                    class: "absolute right-2 bottom-1.5 grid size-6 place-items-center rounded-full border-[1.5px] border-ink/30 bg-card opacity-0 transition group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 hover:border-accent hover:bg-accent hover:text-white focus-visible:opacity-100 active:scale-90",
+                    onclick: move |_| if goal { store::complete(&id) } else { store::add_goal(&id) },
+                    Icon { shape: if goal { icons::CHECK } else { icons::PLUS }, class: "size-3.5", stroke: 2.8 }
+                }
+            }
+        }
+    }
+}
+
+/// Zugeklappte Liste der Tickets, die man selbst abgehakt hat. Der Knopf daneben öffnet eines wieder.
+#[component]
+fn Folded(title: &'static str, ids: Vec<String>) -> Element {
+    let state = STATE.read();
+    if ids.is_empty() {
+        return rsx! {};
+    }
+    let title_of = |id: &str| state.tickets.iter().find(|ticket| ticket.id == id).map(|ticket| ticket.title.clone()).unwrap_or_default();
+    rsx! {
+        details { class: "group/fold mt-4",
+            summary { class: "flex list-none items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-medium text-soft hover:text-ink",
+                Icon { shape: icons::CHEVRON_RIGHT, class: "size-4 transition-transform group-open/fold:rotate-90" }
+                "{title}"
+                span { class: "ml-auto text-[13px] tabular-nums", "{ids.len()}" }
+            }
+            ul {
+                for id in ids {
+                    li { key: "{id}", class: "flex items-center gap-2 rounded-xl py-1 pr-1 pl-7 text-sm text-soft",
+                        span { class: "min-w-0 flex-1 truncate", "{id} {title_of(&id)}" }
+                        button {
+                            r#type: "button",
+                            aria_label: "{id} wieder öffnen",
+                            title: "Wieder öffnen",
+                            class: "grid size-8 place-items-center rounded-lg hover:bg-ink/7 hover:text-ink",
+                            onclick: {
+                                let id = id.clone();
+                                move |_| store::reopen(&id)
+                            },
+                            Icon { shape: icons::UNDO, class: "size-4" }
+                        }
+                    }
+                }
             }
         }
     }

@@ -13,7 +13,7 @@ use takt_core::track::{Entry, Running, TimeLog};
 use takt_core::types::{Adjust, Column, Settings, Ticket};
 use takt_core::youtrack::Board;
 
-use crate::store::{Face, Mode, Span};
+use crate::store::{Mode, Span};
 use crate::system::{data_folder, now, test_folder};
 
 fn file(name: &str) -> PathBuf {
@@ -32,7 +32,7 @@ fn write(name: &str, text: &str) -> io::Result<()> {
     fs::rename(draft, file(name))
 }
 
-// ── Einstellungen, Tickets, Plan ────────────────────────────────────────────
+// ── Einstellungen, Tickets, Ziele ───────────────────────────────────────────
 
 const STATE: &str = "state.json";
 
@@ -48,7 +48,6 @@ pub struct Saved {
     pub version: u32,
     pub mode: Mode,
     pub view: Span,
-    pub face: Face,
     pub settings: Settings,
     pub tickets: Vec<Ticket>,
     pub board_columns: Vec<Column>,
@@ -76,7 +75,6 @@ pub fn load_state() -> Option<Saved> {
         version: 2,
         mode: part(&value, "mode"),
         view: part(&value, "view"),
-        face: part(&value, "face"),
         settings: part(&value, "settings"),
         tickets: part(&value, "tickets"),
         board_columns: part(&value, "boardColumns"),

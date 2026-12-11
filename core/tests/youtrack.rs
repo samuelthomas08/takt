@@ -37,6 +37,9 @@ fn liest_das_board_mit_dem_schluessel() {
             ("WEB-105", Some(240), true),
         ]
     );
+    // Wann ein Ticket angelegt wurde, liefert YouTrack nur, wenn danach gefragt wird.
+    let created: Vec<_> = board.tickets.iter().map(|t| t.created.map(|date| date.to_string()).unwrap_or_default()).collect();
+    assert_eq!(created, ["2026-12-07", "2026-11-20", "2026-10-26", "2026-10-01", "2026-11-28"]);
 
     // Nie etwas anderes als Lesen, und der Schlüssel steht nur in der Kopfzeile.
     let key = format!("Bearer {KEY}");

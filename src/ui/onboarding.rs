@@ -30,9 +30,9 @@ pub fn Onboarding() -> Element {
             div { class: "drag absolute inset-x-0 top-0 h-13" }
             section { class: "flex flex-col justify-center overflow-y-auto px-[clamp(32px,5vw,80px)] py-16",
                 Mark { class: "size-12" }
-                h1 { class: "mt-7 max-w-[13ch] text-[42px]/[1.06] font-semibold tracking-[-0.03em] text-balance", "Dein Tag, geplant aus YouTrack" }
+                h1 { class: "mt-7 max-w-[13ch] text-[42px]/[1.06] font-semibold tracking-[-0.03em] text-balance", "Dein Tag mit YouTrack" }
                 p { class: "mt-4 max-w-[46ch] text-base text-pretty text-soft",
-                    "Takt liest dein Board, verteilt die Tickets nach Termin, Priorität und Schätzung auf deine Arbeitszeit und stoppt mit, woran du wirklich gearbeitet hast."
+                    "Takt liest dein Board, schlägt dir Ziele für den Tag vor und stoppt mit, woran du wirklich gearbeitet hast."
                 }
 
                 div { class: "mt-8 max-w-[460px]",
@@ -101,7 +101,7 @@ const CARDS: [(&str, f64, f64, &str, i32, i32); 4] = [
 /// Höhe einer Stunde in Prozent des Bilds
 const HOUR: f64 = 12.0;
 
-/// Karten vom Board ordnen sich einmal zum Tagesplan und bleiben dann liegen.
+/// Karten vom Board legen sich einmal in den Tag und bleiben dann liegen.
 pub fn PlanPicture() -> Element {
     rsx! {
         section { aria_hidden: "true", class: "relative overflow-hidden bg-linear-to-br from-accent to-accent-deep",

@@ -1,5 +1,5 @@
 // Ein Durchlauf durch die ganze App gegen ein nachgebautes YouTrack: verbinden, Uhr starten,
-// Unterbrechung überstehen, Zeit nachtragen, Störung, Plan. Aufruf: erst `cargo build`, dann `npm run test:ui`.
+// Unterbrechung überstehen, Zeit nachtragen, Störung, Ziele für den Tag. Aufruf: erst `cargo build`, dann `npm run test:ui`.
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch } from './app.mjs';
@@ -27,6 +27,33 @@ let app = await launch({ now: '2026-12-10T10:07:00' });
 let c = app.page;
 const one = async (selector) => (await c.text(selector))[0] ?? '';
 const blocks = () => c.ev('[...document.querySelectorAll("[data-entry] button")].map((b) => b.getAttribute("aria-label"))');
+const card = (name) => one(`aside section[aria-label="${name}"]`);
+/** Die Ziele des Tages, so wie sie untereinander stehen: Ticket und was aus ihm wurde. */
+const goalRows = () => c.text('aside section[aria-label="Ziele"] li');
+const goals = async () => (await goalRows()).map((row) => row.match(/[A-Z]+-\d+/)?.[0] ?? row);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/** Tippt auf etwas in der linken Spalte, auch wenn es dort erst nach dem Rollen zu sehen ist. */
+const reach = async (selector, text) => {
+  const hit = text === undefined ? 'true' : `e.textContent.includes(${JSON.stringify(text)})`;
+  await c.ev(`[...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => ${hit})?.scrollIntoView({ block: 'center' })`);
+  await sleep(50);
+  return c.tap(selector, text);
+};
+/** Öffnet das Ticketfenster an einer Zeile der linken Spalte und drückt dort einen Knopf. */
+const inTicket = async (rows, id, button) => {
+  await reach(`${rows} li > button`, id);
+  await until(async () => (await c.text('[role=dialog] button')).includes(button));
+  await c.tap('[role=dialog] button', button);
+};
+const noticed = async () => (await c.text('aside section')).some((text) => text.includes('war zwischendurch aus'));
+/** Drückt im Hinweis nach einer Unterbrechung „Durchlaufen lassen“. Kurz nach dem Start nimmt die Ansicht manchmal
+ *  noch keine Eingaben an, der Griff geht dann ins Leere. Solange der Hinweis noch dasteht, deshalb noch einmal. */
+const runOn = async () => {
+  for (let tries = 0; tries < 3 && (await noticed()); tries++) {
+    await c.tap('aside section button', 'Durchlaufen lassen');
+    await until(async () => !(await noticed()), 1000);
+  }
+};
 const fill = async (selector, text) => {
   const field = await c.at(selector);
   await c.click(field.x, field.y);
@@ -47,6 +74,14 @@ try {
   const groups = await c.text('aside h2');
   check('Spalte „Offen, Offen“ heißt „Offen“', groups.filter((name) => name === 'Offen').length === 1 && !groups.includes('Fertig'), JSON.stringify(groups));
 
+  // Die Ziele für heute schlägt Takt vor, sobald das Board gelesen ist: was offen ist und in den Tag passt.
+  const proposed = await until(async () => ((await goals()).length ? goals() : null));
+  check('Es gibt nur noch eine Seite', (await c.text('[aria-label="Seite"]')).length === 0 && !(await c.text('button')).includes('Geplant'), JSON.stringify(await c.text('header button, aside button')));
+  check('Nach dem Verbinden stehen die Ziele für heute da', proposed && same([...proposed].sort(), ['WEB-101', 'WEB-102', 'WEB-103', 'WEB-104']), JSON.stringify(proposed));
+  // WEB-102 ist morgen fällig, WEB-101 kritisch und in Arbeit: Der Termin wiegt mehr.
+  check('Vorn steht, was am meisten drängt', same(proposed?.slice(0, 2), ['WEB-102', 'WEB-101']), JSON.stringify(proposed));
+  check('Über den Zielen steht, wie viele erreicht sind', (await card('Ziele')).startsWith('Ziele heute 0 von 4 erreicht'), await card('Ziele'));
+
   // Uhr starten
   await c.key('d');
   await c.tap('aside button[aria-label="Uhr für WEB-101 starten"]');
@@ -57,8 +92,8 @@ try {
   await app.stop();
   app = await launch({ now: '2026-12-10T10:30:00', fresh: false });
   c = app.page;
-  check('Hinweis nach der Unterbrechung', await until(async () => (await c.text('aside section')).some((text) => text.includes('war zwischendurch aus'))), JSON.stringify(await c.text('aside section')));
-  await c.tap('aside section button', 'Durchlaufen lassen');
+  check('Hinweis nach der Unterbrechung', await until(noticed), JSON.stringify(await c.text('aside section')));
+  await runOn();
   const mended = await until(async () => (await blocks()).find((label) => label.includes('10:07–10:30') && label.endsWith('läuft')));
   check('„Durchlaufen lassen“ setzt die Uhr fort', mended, JSON.stringify(await blocks()));
   await c.tap('aside section button', 'Pause');
@@ -85,30 +120,41 @@ try {
   youtrack.fail(0);
   await c.tap('[role=alert] button', 'Erneut versuchen');
   check('Nach der Störung verschwindet der Hinweis', await until(async () => (await c.text('[role=alert]')).length === 0), await one('[role=alert]'));
+  check('Erneutes Lesen lässt die Ziele, wie sie sind', same(await goals(), proposed), JSON.stringify(await goals()));
 
-  // Der Plan
-  await c.tap('[aria-label="Seite"] button', 'Geplant');
-  const planned = await until(async () => {
-    const labels = await c.ev('[...document.querySelectorAll("[data-key] button[aria-label]")].map((b) => b.getAttribute("aria-label")).filter((label) => label.includes(","))');
-    return labels.length >= 3 && labels;
-  });
-  check('Plan verteilt die offenen Tickets', planned && planned.some((label) => label.startsWith('WEB-102')), JSON.stringify(planned));
+  // Ziele von Hand: Im Ticketfenster lässt sich eines streichen, Strg+Z holt es zurück.
+  const list = 'aside section[aria-label="Ziele"]';
+  await inTicket(list, 'WEB-104', 'Kein Ziel mehr');
+  check('„Kein Ziel mehr“ streicht das Ziel', await until(async () => same(await goals(), proposed.filter((id) => id !== 'WEB-104'))) && (await one('.toast')).includes('WEB-104 ist kein Ziel mehr'), `${JSON.stringify(await goals())} ${await one('.toast')}`);
+  await c.key('Escape');
+  await c.key('z', { ctrl: true });
+  check('Strg+Z holt das Ziel zurück', await until(async () => same(await goals(), proposed)), JSON.stringify(await goals()));
 
-  // Der Plan folgt der Uhr: Die 23 gestoppten Minuten fehlen schon, ohne Uhr gibt es kein „Jetzt“, mit Uhr steht ihr Ticket vorn.
-  const card = (name) => one(`aside section[aria-label="${name}"]`);
-  const first = async () => (await c.ev('[...document.querySelectorAll("[data-key] button[aria-label]")].map((b) => b.getAttribute("aria-label")).filter((label) => label.includes(","))'))[0] ?? '';
-  const next = await card('Als Nächstes');
-  check('Ohne Uhr steht links „Als Nächstes“ mit Startknopf', next.includes('Anmeldung') && next.includes('Uhr starten'), next);
-  check('Gestoppte Zeit ist vom Plan schon abgezogen', next.replace(/\s/g, '').includes('1:40h') && planned[0].includes('10:30–12:00'), `${next} ${planned[0]}`);
-  check('Ohne Uhr ist kein Block hervorgehoben', !planned.some((label) => label.endsWith('die Uhr läuft')), JSON.stringify(planned));
-  await c.tap('aside section[aria-label="Als Nächstes"] button', 'Uhr starten');
-  check('Mit Uhr zeigt die Karte das laufende Ticket', await until(async () => (await card('Laufende Uhr')).includes('Anmeldung')), await card('Laufende Uhr'));
-  check('Das laufende Ticket ist der Block bei jetzt', await until(async () => (await first()).startsWith('WEB-101') && (await first()).endsWith('die Uhr läuft')), await first());
-  await c.key('d');
-  check('„Gemacht“ zeigt dieselbe Karte', await until(async () => (await card('Laufende Uhr')).includes('Anmeldung')), await card('Laufende Uhr'));
-  await c.tap('aside section[aria-label="Laufende Uhr"] button', 'Pause');
-  await c.tap('[aria-label="Seite"] button', 'Geplant');
-  check('Nach der Pause steht wieder „Als Nächstes“ da', await until(async () => (await card('Als Nächstes')).includes('Uhr starten')), await card('Als Nächstes'));
+  // Die Uhr hat mit den Zielen nichts zu tun: Für ein Ticket, das kein Ziel ist, läuft sie, ohne die Liste zu ändern.
+  await inTicket(list, 'WEB-104', 'Kein Ziel mehr');
+  const three = await until(async () => ((await goals()).length === 3 ? goals() : null));
+  await reach('aside button[aria-label="Uhr für WEB-104 starten"]');
+  check('Die Uhr läuft für ein Ticket, das kein Ziel ist', await until(async () => (await card('Laufende Uhr')).includes('Suche findet')), await card('Laufende Uhr'));
+  check('Die Ziele bleiben dabei, wie sie sind', same(await goals(), three), JSON.stringify(await goals()));
+  await reach('aside section[aria-label="Laufende Uhr"] button', 'Pause');
+  check('Nach der Pause läuft keine Uhr mehr', await until(async () => (await card('Laufende Uhr')) === ''), await card('Laufende Uhr'));
+
+  // Ein Ziel dazu: im Ticketfenster mit „Ziel für heute“ oder mit dem kleinen Knopf an der Zeile. Es steht dann vorn.
+  await inTicket('aside section:not([aria-label])', 'WEB-104', 'Ziel für heute');
+  check('„Ziel für heute“ nimmt das Ticket vorn auf', await until(async () => same(await goals(), ['WEB-104', ...three])) && (await one('.toast')).includes('WEB-104 ist Ziel für heute'), `${JSON.stringify(await goals())} ${await one('.toast')}`);
+  await inTicket(list, 'WEB-103', 'Kein Ziel mehr');
+  await until(async () => !(await goals()).includes('WEB-103'));
+  await reach('aside button[aria-label="WEB-103 als Ziel für heute"]');
+  const mine = ['WEB-103', 'WEB-104', ...three.filter((id) => id !== 'WEB-103')];
+  check('Der Knopf an der Zeile macht ein Ticket zum Ziel', await until(async () => same(await goals(), mine)), JSON.stringify(await goals()));
+  check('Was schon Ziel ist, hat den Knopf nicht', (await c.ev('document.querySelectorAll(\'aside button[aria-label$="als Ziel für heute"]\').length')) === 0);
+
+  // Erledigt: Das Ziel bleibt stehen und gilt als erreicht.
+  await reach(`${list} button[aria-label="WEB-102 erledigt"]`);
+  const reached = async () => (await goalRows()).find((row) => row.includes('WEB-102')) ?? '';
+  check('„Erledigt“ macht aus dem Ziel ein erreichtes', await until(async () => (await reached()).endsWith('erreicht')) && same(await goals(), mine), JSON.stringify(await goalRows()));
+  check('Der Zähler zählt es mit', (await card('Ziele')).startsWith('Ziele heute 1 von 4 erreicht'), await card('Ziele'));
+  check('Aus den Listen des Boards ist es verschwunden', !(await c.text('aside section:not([aria-label]) li > button')).some((row) => row.includes('WEB-102')), JSON.stringify(await c.text('aside section:not([aria-label]) li > button')));
 
   // Auf der Platte: gestoppte Zeit ja, Schlüssel nein. Und YouTrack wurde nur gelesen.
   await sleep(300);
@@ -116,9 +162,59 @@ try {
   const times = fs.readFileSync(path.join(app.data, 'times.json'), 'utf8');
   check('Gestoppte Zeit ist gespeichert', times.includes('"ticket":"WEB-101"') && times.includes('"start":"10:07"'), times);
   check('Der Schlüssel steht nicht bei den Einstellungen', !state.includes('perm:'));
-  check('Das Projekt hat seine Farbe bekommen', state.includes('"hues":{"WEB":0}') && (await c.ev('document.querySelector("[data-key]").className')).includes('hue-0'), state.match(/"hues":[^}]*}/)?.[0]);
+  check('Wann die Tickets angelegt wurden, ist mitgelesen', state.includes('"created":"2026-12-07"') && state.includes('"created":"2026-10-01"'), state.match(/"created":[^,}]*/)?.[0]);
+  check('Das Projekt hat seine Farbe bekommen', state.includes('"hues":{"WEB":0}') && (await c.ev('document.querySelector("[data-entry]").className')).includes('hue-0'), state.match(/"hues":[^}]*}/)?.[0]);
   check('YouTrack wurde nur gelesen', youtrack.seen.length > 0 && youtrack.seen.every((request) => request.startsWith('GET /api/')), JSON.stringify(youtrack.seen));
-  check('Keine Fehler in der Oberfläche', !c.logs.some((line) => line.startsWith('FEHLER') || line.startsWith('error')), c.logs.join(' | '));
+
+  // Feste Zeit: Läuft die Uhr in die Pause hinein, endet die Arbeit am Ticket dort, wo die Pause anfängt.
+  await c.key('p');
+  check('P macht mit dem letzten Ticket weiter', await until(async () => (await card('Laufende Uhr')).includes('Anmeldung')), await card('Laufende Uhr'));
+  await sleep(300);
+  await app.stop();
+  app = await launch({ now: '2026-12-10T12:00:20', fresh: false });
+  c = app.page;
+  await until(async () => (await c.text('aside section')).length > 0);
+  const cut = await until(noticed);
+  check('Nach dem Neustart in der Pause steht der Hinweis da', cut, `${JSON.stringify(await c.text('aside section'))} ${fs.readFileSync(path.join(app.data, 'times.json'), 'utf8')}`);
+  await runOn();
+  check('Die Pause hält die Uhr an', await until(async () => (await one('.toast')).includes('Pause: Uhr für WEB-101 angehalten')), `${await one('.toast')} ${JSON.stringify(await c.text('aside section'))}`);
+  const held = await until(async () => (await blocks()).find((label) => label.startsWith('WEB-101') && label.endsWith('–12:00')));
+  check('Die Arbeit endet, wo die Pause anfängt', held, JSON.stringify(await blocks()));
+  check('Nach dem Neustart am selben Tag stehen dieselben Ziele da', same(await goals(), mine) && (await reached()).endsWith('erreicht'), JSON.stringify(await goalRows()));
+
+  // Ein Stand aus der Zeit, als Takt noch einen Zeitplan hatte: Er lädt, die Angaben zum Plan fallen weg, alles andere bleibt.
+  await sleep(300);
+  await app.stop();
+  const file = path.join(app.data, 'state.json');
+  const old = JSON.parse(fs.readFileSync(file, 'utf8'));
+  old.face = 'plan';
+  old.settings.defaultEstimate = 45;
+  old.adjust = {
+    front: ['WEB-103'],
+    pins: { 'WEB-103': { date: '2026-12-10', start: 840, at: 1 } },
+    planned: { 'WEB-101': { minutes: 90, estimate: 120, spent: 0 } },
+    hidden: ['WEB-104'],
+    done: old.adjust.done,
+  };
+  fs.writeFileSync(file, JSON.stringify(old));
+  app = await launch({ now: '2026-12-10T12:05:00', fresh: false });
+  c = app.page;
+  check('Ein Stand mit dem alten Plan lädt', await until(async () => (await c.text('aside h2')).includes('In Arbeit')), JSON.stringify(await c.text('h1, aside h2')));
+  // Ziele gab es damals nicht: Sie entstehen jetzt, auch mit dem Ticket, das früher „nicht einplanen“ hieß.
+  const fresh = await until(async () => ((await goals()).length ? goals() : null));
+  check('Aus dem alten Stand entstehen Ziele', fresh && same([...fresh].sort(), ['WEB-101', 'WEB-103', 'WEB-104']), JSON.stringify(fresh));
+  check('Abgehaktes ist noch abgehakt', (await c.text('aside details')).some((text) => text.includes('Von dir abgehakt')) && (await c.ev('document.querySelector("aside details").textContent')).includes('WEB-102'), JSON.stringify(await c.text('aside details')));
+  // Gelesen aus der Liste links: Der Kalender zeichnet sich im unsichtbaren Fenster nicht immer gleich nach dem Start.
+  const today = async () => (await c.text('aside section')).find((text) => text.startsWith('Heute') && text.includes('10:07')) ?? '';
+  check('Gestoppte Zeit ist noch da', await until(async () => (await today()).includes('WEB-101')), JSON.stringify(await c.text('aside section')));
+  const kept = await until(async () => {
+    const text = fs.readFileSync(file, 'utf8');
+    return text.includes('"goals"') && text;
+  });
+  check('Die Einstellungen sind erhalten', kept && kept.includes('"defaultEstimate":45') && kept.includes('"hues":{"WEB":0}') && kept.includes('"version":2'), kept ? kept.match(/"settings":\{[^[]*/)?.[0] : 'state.json ohne Ziele');
+  check('Vom alten Plan steht nichts mehr in der Datei', kept && !/"(face|front|pins|planned|hidden)"/.test(kept), kept ? kept.match(/"adjust":.*$/)?.[0] : '');
+
+  check('Keine Fehler in der Oberfläche',!c.logs.some((line) => line.startsWith('FEHLER') || line.startsWith('error')), c.logs.join(' | '));
 } catch (error) {
   check('Durchlauf bis zum Ende', false, error.stack);
 } finally {

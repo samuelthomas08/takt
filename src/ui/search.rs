@@ -1,18 +1,18 @@
-//! Das Suchfenster: Tickets und Befehle finden. Auf der Seite „Gemacht“ wählt man hier auch,
-//! woran man arbeitet oder gearbeitet hat.
+//! Das Suchfenster: Tickets und Befehle finden. Wer ein Ticket wählt, wählt damit, woran er arbeitet oder
+//! gearbeitet hat.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
-use takt_core::planner::is_closed;
+use takt_core::goals::is_closed;
 use takt_core::time::{clock, duration, relative_day};
 use takt_core::track::Work;
 
 use super::parts::Icon;
-use super::{icons, show_board, show_day};
-use crate::store::{self, Face, LOG, Mode, NOW, PLAN, Panel, Pick, Pop, PopSide, SELECTED, STATE, SYNC, Selected, Span, Tab, VIEW};
+use super::{icons, show_board};
+use crate::store::{self, LOG, Mode, NOW, Panel, Pick, STATE, SYNC, Span, Tab, VIEW};
 use crate::system;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +21,7 @@ enum Command {
     Refresh,
     Board,
     Clock,
+    Goals,
     Day,
     Week,
     Settings,
@@ -33,6 +34,7 @@ impl Command {
             Command::Refresh => store::scan(),
             Command::Board => show_board(),
             Command::Clock => store::toggle_clock(),
+            Command::Goals => store::propose_goals(),
             Command::Day => VIEW.write().span = Span::Day,
             Command::Week => VIEW.write().span = Span::Week,
             Command::Settings => store::open_panel(Panel::Settings(Tab::Time)),
@@ -42,8 +44,6 @@ impl Command {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Action {
-    /// Den Block im Plan zeigen
-    Show(String),
     /// Diese Arbeit wählen: Uhr starten, nachtragen oder umhängen
     Work(Work),
     Command(Command),
@@ -60,16 +60,6 @@ struct Item {
     note: String,
 }
 
-/// Zeigt den Block eines Tickets im Plan und öffnet sein Fenster. Ist es nicht eingeplant, öffnet sich YouTrack.
-fn show(id: &str) {
-    let found = PLAN.peek().segments().find(|segment| segment.id == id).cloned();
-    let Some(segment) = found else {
-        return store::ticket_url(id).iter().for_each(|url| system::open(url));
-    };
-    show_day(segment.date);
-    *SELECTED.write() = Some(Selected { key: segment.key, what: Pop::Ticket(id.into()), side: PopSide::Bottom });
-}
-
 /// Je kleiner, desto besser passt der Eintrag zur Eingabe. `None`: passt gar nicht.
 fn rank(item: &Item, words: &[String]) -> Option<u8> {
     let (lead, text) = (item.lead.to_lowercase(), item.text.to_lowercase());
@@ -82,80 +72,60 @@ fn rank(item: &Item, words: &[String]) -> Option<u8> {
     })
 }
 
-fn items(pick: Option<Pick>, commands: bool, query: &str) -> Vec<Item> {
-    let (state, plan, log, now) = (STATE.peek(), PLAN.peek(), LOG.peek(), *NOW.peek());
+fn items(commands: bool, query: &str) -> Vec<Item> {
+    let (state, log) = (STATE.peek(), LOG.peek());
     let live = SYNC.peek().mode == Mode::Live;
     let mut all = Vec::new();
 
-    let planned = |id: &str| {
-        let segment = plan.segments().find(|segment| segment.id == id)?;
-        Some(format!("{}, {}", relative_day(segment.date, now.date), clock(segment.start)))
-    };
-    if pick.is_some() {
-        // Offene Tickets zuerst: An denen arbeitet man eher als an erledigten.
-        let (open, closed): (Vec<_>, Vec<_>) = state.tickets.iter().partition(|ticket| !is_closed(ticket, &state.settings));
-        for ticket in open.into_iter().chain(closed) {
-            let work = Work::new(&ticket.id, &ticket.title);
-            let spent = log.spent_on(&work, system::now());
-            let note = if log.running().is_some_and(|running| running.work.same(&work)) {
-                "läuft".to_string()
-            } else if spent > 0 {
-                duration(spent)
-            } else {
-                ticket.column.clone().unwrap_or_default()
-            };
-            all.push(Item {
-                group: "Tickets",
-                action: Action::Work(work),
-                icon: "",
-                lead: ticket.id.clone(),
-                text: ticket.title.clone(),
-                note,
-            });
-        }
-    } else {
-        for ticket in &state.tickets {
-            let note = planned(&ticket.id).or(ticket.column.clone()).unwrap_or_default();
-            all.push(Item {
-                group: "Tickets",
-                action: Action::Show(ticket.id.clone()),
-                icon: "",
-                lead: ticket.id.clone(),
-                text: ticket.title.clone(),
-                note,
-            });
-        }
+    // Offene Tickets zuerst: An denen arbeitet man eher als an erledigten.
+    let (open, closed): (Vec<_>, Vec<_>) = state.tickets.iter().partition(|ticket| !is_closed(ticket, &state.settings));
+    for ticket in open.into_iter().chain(closed) {
+        let work = Work::new(&ticket.id, &ticket.title);
+        let spent = log.spent_on(&work, system::now());
+        let note = if log.running().is_some_and(|running| running.work.same(&work)) {
+            "läuft".to_string()
+        } else if spent > 0 {
+            duration(spent)
+        } else {
+            ticket.column.clone().unwrap_or_default()
+        };
+        all.push(Item {
+            group: "Tickets",
+            action: Action::Work(work),
+            icon: "",
+            lead: ticket.id.clone(),
+            text: ticket.title.clone(),
+            note,
+        });
     }
 
-    if pick.is_some() {
-        // Was zuletzt ohne Ticket gestoppt wurde, lässt sich mit einem Griff wieder wählen.
-        let mut recent: Vec<&str> = Vec::new();
-        for entry in log.entries().iter().rev().filter(|entry| entry.work.ticket.is_empty()) {
-            if !recent.contains(&entry.work.title.as_str()) && recent.len() < 5 {
-                recent.push(&entry.work.title);
-            }
+    // Was zuletzt ohne Ticket gestoppt wurde, lässt sich mit einem Griff wieder wählen.
+    let mut recent: Vec<&str> = Vec::new();
+    for entry in log.entries().iter().rev().filter(|entry| entry.work.ticket.is_empty()) {
+        if !recent.contains(&entry.work.title.as_str()) && recent.len() < 5 {
+            recent.push(&entry.work.title);
         }
-        let typed = query.trim();
-        if !typed.is_empty() && !recent.iter().any(|title| title.eq_ignore_ascii_case(typed)) {
-            all.push(Item {
-                group: "Ohne Ticket",
-                action: Action::Work(Work::new("", typed)),
-                icon: icons::PLUS,
-                lead: String::new(),
-                text: format!("„{typed}“"),
-                note: "neu".into(),
-            });
-        }
-        for title in recent {
-            all.push(Item {
-                group: "Ohne Ticket",
-                action: Action::Work(Work::new("", title)),
-                icon: icons::CLOCK,
-                lead: String::new(),
-                text: title.into(),
-                note: String::new(),
-            });
-        }
+    }
+    let typed = query.trim();
+    if !typed.is_empty() && !recent.iter().any(|title| title.eq_ignore_ascii_case(typed)) {
+        all.push(Item {
+            group: "Ohne Ticket",
+            action: Action::Work(Work::new("", typed)),
+            icon: icons::PLUS,
+            lead: String::new(),
+            text: format!("„{typed}“"),
+            note: "neu".into(),
+        });
+    }
+    for title in recent {
+        all.push(Item {
+            group: "Ohne Ticket",
+            action: Action::Work(Work::new("", title)),
+            icon: icons::CLOCK,
+            lead: String::new(),
+            text: title.into(),
+            note: String::new(),
+        });
     }
 
     if commands {
@@ -174,6 +144,7 @@ fn items(pick: Option<Pick>, commands: bool, query: &str) -> Vec<Item> {
             (None, Some(latest)) => command(Command::Clock, icons::PLAY, &format!("Weitermachen mit {}", latest.work.label()), "P"),
             (None, None) => {}
         }
+        command(Command::Goals, icons::LIST_CHECKS, "Ziele neu vorschlagen", "");
         command(Command::Undo, icons::UNDO, "Rückgängig", "Strg Z");
         if live {
             command(Command::Refresh, icons::REFRESH, "Aktualisieren", "Strg R");
@@ -204,38 +175,33 @@ pub fn SearchDialog(panel: Panel) -> Element {
     let mut query = use_signal(String::new);
     let mut active = use_signal(|| 0usize);
     let rows = use_hook(|| Rc::new(RefCell::new(HashMap::<String, Rc<MountedData>>::new())));
-    // Auf der Seite „Gemacht“ startet die Suche gleich die Uhr.
+    // Die Suche selbst startet die Uhr für das, was man wählt, und kennt dazu die Befehle.
     let (pick, commands) = match panel {
-        Panel::Pick(pick) => (Some(pick), false),
-        _ if VIEW().face == Face::Done => (Some(Pick::Start), true),
-        _ => (None, true),
+        Panel::Pick(pick) => (pick, false),
+        _ => (Pick::Start, true),
     };
     // Neu lesen, sobald sich etwas davon ändert
     let _ = (STATE.read(), LOG.read(), NOW());
-    let found = items(pick, commands, &query());
+    let found = items(commands, &query());
     let chosen = active().min(found.len().saturating_sub(1));
 
     let (placeholder, hint) = match pick {
-        None => ("Ticket oder Befehl suchen", String::new()),
-        Some(Pick::Start) if commands => ("Woran arbeitest du? Ticket, Stichwort oder Befehl", String::new()),
-        Some(Pick::Start) => ("Woran arbeitest du?", "Die Uhr startet für das, was du wählst.".into()),
-        Some(Pick::New { date, span }) => {
+        Pick::Start if commands => ("Woran arbeitest du? Ticket, Stichwort oder Befehl", String::new()),
+        Pick::Start => ("Woran arbeitest du?", "Die Uhr startet für das, was du wählst.".into()),
+        Pick::New { date, span } => {
             let day = relative_day(date, NOW.peek().date);
             (
                 "Woran hast du gearbeitet?",
                 format!("Trägt {day} {}–{} ein, das sind {}.", clock(span.start), clock(span.end), duration(span.len())),
             )
         }
-        Some(Pick::Change(_)) => {
-            ("Zu welchem Ticket gehört die Zeit?", "Der Eintrag behält seine Zeit und wechselt nur das Ticket.".into())
-        }
+        Pick::Change(_) => ("Zu welchem Ticket gehört die Zeit?", "Der Eintrag behält seine Zeit und wechselt nur das Ticket.".into()),
     };
 
     let run = move |action: Action| {
         store::close_panel();
         match action {
-            Action::Show(id) => show(&id),
-            Action::Work(work) => store::picked(pick.unwrap_or(Pick::Start), work),
+            Action::Work(work) => store::picked(pick, work),
             Action::Command(command) => command.run(),
         }
     };

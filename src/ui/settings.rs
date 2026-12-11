@@ -212,7 +212,7 @@ fn TimeTab(draft: Signal<Settings>) -> Element {
             }
         }
 
-        Group { title: "Feste Zeiten", hint: "Pause, Daily oder Jour fixe. Hier plant Takt keine Tickets ein.",
+        Group { title: "Feste Zeiten", hint: "Pause, Daily oder Jour fixe. Diese Zeiten zählen nicht zur Arbeitszeit.",
             ul { class: "space-y-3",
                 for fixed in settings.fixed.iter().cloned() {
                     li { key: "{fixed.id}", class: "rounded-2xl border border-line p-3",
@@ -270,6 +270,10 @@ fn TimeTab(draft: Signal<Settings>) -> Element {
             Button { class: "mt-3", onclick: add,
                 Icon { shape: icons::PLUS, class: "size-4" }
                 "Feste Zeit hinzufügen"
+            }
+            label { class: "mt-4 flex items-center justify-between gap-4",
+                span { class: "text-sm", "Uhr anhalten, wenn eine feste Zeit beginnt" }
+                Switch { label: "Uhr anhalten, wenn eine feste Zeit beginnt", checked: settings.pause_at_fixed, onchange: move |on| draft.write().pause_at_fixed = on }
             }
         }
 
@@ -427,7 +431,7 @@ fn TicketsTab(draft: Signal<Settings>) -> Element {
             }
         }
 
-        Group { title: "Spalten deines Boards", hint: "Was in „Zuerst“ steht, kommt vor allem anderen dran, sonst zählen Termin und Priorität.",
+        Group { title: "Spalten deines Boards", hint: "Was in „Zuerst“ steht, steht in den Listen oben und wird eher als Ziel vorgeschlagen. Ausgeblendete Spalten zeigt Takt nicht in den Listen und schlägt sie nicht als Ziel vor. Über die Suche lässt sich dafür trotzdem Zeit stoppen.",
             if columns.is_empty() {
                 p { class: "text-sm text-soft", "Die Spalten erscheinen, sobald das Board einmal gelesen wurde." }
             } else {
@@ -437,7 +441,7 @@ fn TicketsTab(draft: Signal<Settings>) -> Element {
                             span { class: "min-w-0 truncate text-sm", "{column.name}" }
                             Segmented {
                                 label: "Spalte {column.name}",
-                                options: vec![(ColumnRole::First, "Zuerst"), (ColumnRole::Normal, "Normal"), (ColumnRole::Skip, "Nicht einplanen")],
+                                options: vec![(ColumnRole::First, "Zuerst"), (ColumnRole::Normal, "Normal"), (ColumnRole::Skip, "Ausblenden")],
                                 value: role_of(&column, &settings),
                                 onchange: {
                                     let name = column.name.clone();
@@ -452,7 +456,7 @@ fn TicketsTab(draft: Signal<Settings>) -> Element {
             }
         }
 
-        Group { title: "Tickets ohne Schätzung", hint: "So viel Zeit wird angenommen, bis in YouTrack eine Schätzung steht.",
+        Group { title: "Tickets ohne Schätzung", hint: "So viel Umfang nimmt Takt für ein Ziel an, solange in YouTrack keine Schätzung steht.",
             Segmented {
                 label: "Annahme ohne Schätzung",
                 options: vec![(30, "30 min"), (60, "1 h"), (120, "2 h"), (240, "4 h")],
@@ -557,7 +561,7 @@ fn YoutrackTab(draft: Signal<Settings>, typed_key: Signal<String>) -> Element {
             }
             if asking() {
                 p { role: "status", class: "mt-2 text-[13px] text-pretty text-soft",
-                    "Das löscht den Schlüssel von diesem PC und deine eigene Reihenfolge im Plan. Gestoppte Zeiten und Einstellungen bleiben."
+                    "Das löscht den Schlüssel von diesem PC, deine Ziele und was du abgehakt hast. Gestoppte Zeiten und Einstellungen bleiben."
                 }
             }
         }

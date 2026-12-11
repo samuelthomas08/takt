@@ -2,14 +2,14 @@
 
 use chrono::NaiveDate;
 use dioxus::prelude::*;
-use takt_core::planner::capacity;
 use takt_core::time::{duration, long_date, short_date, short_duration, weekday_short};
 use takt_core::track::totals;
 use takt_core::types::Minute;
-use takt_core::view::{done_summary, summary_of, tracked, week_number};
+use takt_core::view::{done_summary, tracked, week_number};
+use takt_core::workday::capacity;
 
 use super::show_day;
-use crate::store::{LOG, NOW, PLAN, STATE, Span, VIEW};
+use crate::store::{LOG, NOW, STATE, Span, VIEW};
 
 #[derive(Clone, Debug, PartialEq)]
 struct Day {
@@ -27,32 +27,6 @@ fn span_title(dates: &[NaiveDate], week: bool) -> String {
         (Some(first), Some(last)) if week => format!("{} bis {}", short_date(*first), short_date(*last)),
         (Some(first), _) => long_date(*first),
         _ => String::new(),
-    }
-}
-
-/// Was geplant ist
-#[component]
-pub fn PlanHead(dates: Vec<NaiveDate>) -> Element {
-    let now = NOW();
-    let week = VIEW().span == Span::Week;
-    let plan = PLAN.read();
-    let shown: Vec<_> = dates.iter().filter_map(|date| plan.days.iter().find(|day| day.date == *date)).collect();
-    let Some(first) = shown.first() else { return rsx! {} };
-    let planned: Minute = shown.iter().map(|day| day.planned).sum();
-    let room: Minute = shown.iter().map(|day| day.capacity).sum();
-    let mut ids: Vec<&str> = shown.iter().flat_map(|day| day.segments.iter().map(|segment| segment.id.as_str())).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    let text =
-        if week { format!("{} in den nächsten {} Arbeitstagen.", plural(ids.len()), shown.len()) } else { summary_of(first, &plan, now) };
-    let days = shown.iter().map(|day| Day { date: day.date, minutes: day.planned, capacity: day.capacity });
-    rsx! {
-        Head {
-            title: span_title(&dates, week),
-            text,
-            figure: (room > 0).then(|| (duration(planned), format!("von {} verplant", duration(room)))),
-            days: if week { days.collect() } else { Vec::new() },
-        }
     }
 }
 
@@ -93,31 +67,29 @@ pub fn DoneHead(dates: Vec<NaiveDate>) -> Element {
 }
 
 #[component]
-fn Head(title: String, text: String, figure: Option<(String, String)>, days: Vec<Day>) -> Element {
+fn Head(title: String, text: String, figure: (String, String), days: Vec<Day>) -> Element {
     let today = NOW().date;
-    let face = VIEW().face;
     let columns = days.len();
+    let (amount, caption) = figure;
     rsx! {
         div { class: "flex items-end justify-between gap-8 px-8 pt-5 pb-4",
             div { class: "min-w-0",
                 h1 { class: "text-[34px]/[1.1] font-semibold tracking-[-0.03em] text-balance", "{title}" }
                 p { class: "mt-1.5 text-[15px] text-pretty text-soft", "{text}" }
             }
-            if let Some((amount, caption)) = figure {
-                div { class: "shrink-0 text-right",
-                    p { class: "text-[22px]/[1.1] font-medium tracking-[-0.02em] tabular-nums", "{amount}" }
-                    p { class: "mt-1.5 text-[13px] text-soft", "{caption}" }
-                }
+            div { class: "shrink-0 text-right",
+                p { class: "text-[22px]/[1.1] font-medium tracking-[-0.02em] tabular-nums", "{amount}" }
+                p { class: "mt-1.5 text-[13px] text-soft", "{caption}" }
             }
         }
         if columns > 0 {
             div { class: "grid border-b border-line pr-6 pl-20", style: "grid-template-columns: repeat({columns}, minmax(0, 1fr))",
                 for day in days {
                     button {
-                        key: "{face:?}{day.date}",
+                        key: "{day.date}",
                         r#type: "button",
                         // Gemachtes gibt es nicht für Tage, die noch kommen.
-                        disabled: face == crate::store::Face::Done && day.date > today,
+                        disabled: day.date > today,
                         class: "rounded-t-xl px-2.5 pt-1.5 pb-2.5 text-left transition-colors enabled:hover:bg-ink/4",
                         onclick: move |_| show_day(day.date),
                         span { class: "block truncate text-[15px] font-semibold", class: if day.date == today { "text-accent-ink" },

@@ -1,20 +1,167 @@
-//! Der Kalender der Seite „Gemacht“: gestoppte Zeit als Blöcke. Sie lassen sich verschieben und kürzen,
-//! und wer über eine freie Zeit zieht, trägt dort etwas nach.
+//! Der Kalender: das Tagesblatt mit den Stunden, darauf die gestoppte Zeit als Blöcke. Sie lassen sich verschieben
+//! und kürzen, und wer über eine freie Zeit zieht, trägt dort etwas nach.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use chrono::NaiveDate;
+use dioxus::html::geometry::PixelsVector2D;
 use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
-use takt_core::planner::{Interval, fixed_slots, is_workday};
-use takt_core::time::{clock, duration, moment_of, round_to, short_duration};
+use takt_core::time::{ceil_to, clock, duration, floor_to, moment_of, round_to, short_duration};
 use takt_core::track::Block;
 use takt_core::types::Minute;
+use takt_core::workday::{Interval, fixed_slots, is_workday};
 
-use super::calendar::{Fixed, Mounted, Place, Scale, Sheet};
 use super::{swallow_click, take_stray_click};
 use crate::store::{self, LOG, NOW, PANEL, Panel, Pick, Pop, PopSide, SELECTED, STATE, Selected};
 
-/// Gestoppte Zeit rastet auf fünf Minuten, feiner als der Plan.
+/// Gestoppte Zeit rastet auf fünf Minuten.
 const STEP: Minute = 5;
+
+/// Abstand über der ersten Stunde, damit deren Beschriftung Platz hat
+const TOP: f64 = 12.0;
+const BOTTOM: f64 = 16.0;
+const MIN_SCALE: f64 = 1.2;
+/// Links stehen die Uhrzeiten, rechts bleibt ein Rand: so viel vom Blatt gehört nicht den Tagen.
+const LEFT: f64 = 80.0;
+const RIGHT: f64 = 24.0;
+
+/// Welche Stunden das Blatt zeigt und wie hoch eine Minute ist
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Scale {
+    start: Minute,
+    end: Minute,
+    px: f64,
+}
+
+impl Scale {
+    /// Volle Stunden um die Zeitspanne, so hoch gezogen, dass der Tag das Fenster füllt
+    fn new(start: Minute, end: Minute, height: f64) -> Scale {
+        let (start, end) = (floor_to(start, 60), ceil_to(end, 60).max(floor_to(start, 60) + 60));
+        Scale { start, end, px: MIN_SCALE.max((height - TOP - BOTTOM) / f64::from(end - start)) }
+    }
+
+    fn y(self, minute: Minute) -> f64 {
+        TOP + f64::from(minute - self.start) * self.px
+    }
+
+    /// Die Minute an einer Stelle des Blatts, von dessen Oberkante gemessen
+    fn minute_at(self, y: f64) -> f64 {
+        f64::from(self.start) + (y - TOP) / self.px
+    }
+
+    fn len(self, minutes: Minute) -> f64 {
+        f64::from(minutes) * self.px
+    }
+
+    fn covers(self, minute: Minute) -> bool {
+        (self.start..=self.end).contains(&minute)
+    }
+}
+
+type Mounted = Signal<Option<Rc<MountedData>>>;
+
+/// Lage des Blatts im Fenster, gemessen in dem Moment, in dem die Maus zupackt
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    left: f64,
+    top: f64,
+    width: f64,
+}
+
+impl Place {
+    async fn of(sheet: Mounted) -> Option<Place> {
+        let sheet = sheet.peek().clone()?;
+        let rect = sheet.get_client_rect().await.ok()?;
+        Some(Place { left: rect.origin.x, top: rect.origin.y, width: rect.size.width })
+    }
+
+    /// Über welchem der Tage steht die Maus?
+    fn column(self, x: f64, columns: usize) -> Option<usize> {
+        let width = (self.width - LEFT - RIGHT) / columns as f64;
+        let column = ((x - self.left - LEFT) / width).floor();
+        (column >= 0.0 && (column as usize) < columns).then_some(column as usize)
+    }
+}
+
+/// Das Blatt mit den Stunden. Misst seine Höhe, zeichnet die Linien und die Marke für „jetzt“.
+#[component]
+fn Sheet(
+    scale: Scale,
+    height: Signal<f64>,
+    sheet: Mounted,
+    /// Die Minute von „jetzt“, wenn heute zu sehen ist
+    now: Option<Minute>,
+    /// Ändert sich dieser Text, zeigt das Blatt etwas anderes und rollt an seinen Anfang.
+    shows: String,
+    children: Element,
+) -> Element {
+    let mut frame: Mounted = use_signal(|| None);
+    let ready = height() > 0.0;
+    // Passt der Tag nicht ganz ins Fenster, beginnt die Ansicht kurz vor „jetzt“.
+    let start = use_hook(|| Rc::new(Cell::new(0.0)));
+    start.set(now.map_or(0.0, |now| scale.y(now) - height() * 0.3));
+    use_effect(use_reactive((&shows, &ready), move |_| {
+        let (frame, start) = (frame.peek().clone(), start.get());
+        spawn(async move {
+            if let Some(frame) = frame {
+                let _ = frame.scroll(PixelsVector2D::new(0.0, start.max(0.0)), ScrollBehavior::Instant).await;
+            }
+        });
+    }));
+    let hours = (scale.start..=scale.end).step_by(60);
+    rsx! {
+        div {
+            class: "min-h-0 flex-1 overflow-y-auto",
+            onmounted: move |event| frame.set(Some(event.data())),
+            onresize: move |event| {
+                if let Ok(size) = event.get_content_box_size()
+                    && *height.peek() != size.height
+                {
+                    height.set(size.height);
+                }
+            },
+            if ready {
+                div { class: "relative flex", style: "height: {scale.y(scale.end) + BOTTOM}px", onmounted: move |event| sheet.set(Some(event.data())),
+                    for hour in hours {
+                        div { key: "{hour}", class: "pointer-events-none absolute right-6 left-0 flex items-center", style: "top: {scale.y(hour)}px; height: 0",
+                            span {
+                                class: "w-[68px] shrink-0 pl-8 text-[13px] text-soft tabular-nums transition-opacity",
+                                // Die Marke für „jetzt“ verdeckt sonst die Uhrzeit der Stunde.
+                                class: if now.is_some_and(|now| scale.len((now - hour).abs()) < 18.0) { "opacity-0" },
+                                "{clock(hour)}"
+                            }
+                            span { class: "ml-3 h-px flex-1 bg-line" }
+                        }
+                    }
+                    {children}
+                    if let Some(now) = now {
+                        span {
+                            class: "pointer-events-none absolute left-[22px] z-10 rounded-md bg-signal px-1.5 text-[13px] leading-5 font-semibold text-white tabular-nums",
+                            style: "top: {scale.y(now) - 10.0}px",
+                            "{clock(now)}"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Feste Zeit wie die Pause, schraffiert hinter den Blöcken
+#[component]
+fn Fixed(title: String, top: f64, height: f64, week: bool) -> Element {
+    rsx! {
+        div {
+            class: "hatch absolute flex items-center overflow-hidden rounded-lg px-3 text-[13px] text-soft",
+            class: if week { "inset-x-1" } else { "inset-x-0" },
+            style: "top: {top + 1.0}px; height: {height - 2.0}px",
+            // liegt über der Linie für „jetzt“
+            span { class: "relative z-[11] truncate rounded bg-bg px-1.5 leading-[18px]", "{title}" }
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -355,12 +502,12 @@ fn Piece(
             class: if inner < 10.0 { "rounded-sm" } else { "overflow-hidden" },
             class: if (10.0..24.0).contains(&inner) { "rounded-md" },
             class: if inner >= 24.0 { "rounded-xl" },
-            class: if week { "inset-x-1" } else { "inset-x-0" },
+            class: if week { "tile-week inset-x-1" } else { "inset-x-0" },
             class: if held { "held" },
             class: if faded { "opacity-35" },
             class: "{super::hue(&block.work.ticket)}",
-            class: if running { "bg-accent text-white" },
-            class: if !running && free { "bg-ink/10 hover:bg-ink/14" },
+            class: if running { "tile-on bg-accent text-white" },
+            class: if !running && free { "tile-free bg-ink/10 hover:bg-ink/14" },
             class: if !running && !free { "bg-tint hover:bg-tint-hover" },
             style: "top: {scale.y(span.start) + 1.0}px; height: {inner}px; touch-action: none",
             onpointerdown: {

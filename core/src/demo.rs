@@ -2,27 +2,27 @@
 
 use chrono::{DateTime, Local, NaiveDate, TimeDelta};
 
-use crate::planner::{Interval, is_workday, subtract};
 use crate::time::{add_days, moment_of};
 use crate::track::{Entry, Running, TimeLog, Work};
 use crate::types::{Column, Minute, Settings, Ticket};
+use crate::workday::{Interval, is_workday, subtract};
 
-type Row = (&'static str, &'static str, &'static str, &'static str, Option<Minute>, Minute, Option<i64>);
+type Row = (&'static str, &'static str, &'static str, &'static str, Option<Minute>, Minute, Option<i64>, i64);
 
-/// Nummer, Titel, Spalte, Priorität, Schätzung, erfasste Zeit, fällig in so vielen Tagen
+/// Nummer, Titel, Spalte, Priorität, Schätzung, erfasste Zeit, fällig in so vielen Tagen, angelegt vor so vielen Tagen
 const TICKETS: &[Row] = &[
-    ("WEB-412", "Sitzung läuft mitten im Formular ab", "In Arbeit", "Critical", Some(180), 60, None),
-    ("WEB-398", "CSV-Export bricht bei Umlauten ab", "Offen", "Major", Some(90), 0, Some(0)),
-    ("WEB-431", "Preise in der Übersicht falsch gerundet", "Offen", "Major", Some(60), 0, Some(1)),
-    ("APP-87", "Push-Nachrichten kommen auf Android doppelt an", "Offen", "Major", Some(120), 0, None),
-    ("OPS-33", "Backup-Skript auf den neuen Server umziehen", "Offen", "Normal", None, 0, None),
-    ("WEB-420", "Treffer in der Suche hervorheben", "Offen", "Normal", Some(45), 0, None),
-    ("APP-91", "Bilder vor dem Hochladen verkleinern", "Offen", "Normal", Some(240), 30, Some(5)),
-    ("WEB-405", "Fokus im Menü sichtbar machen", "Offen", "Normal", Some(150), 0, None),
-    ("APP-64", "Konflikte beim Offline-Abgleich auflösen", "Offen", "Normal", Some(720), 0, Some(12)),
-    ("OPS-29", "Zertifikat der Testumgebung erneuern", "Offen", "Minor", Some(30), 0, Some(8)),
-    ("WEB-388", "Ladezeit der Startseite halbieren", "Review", "Normal", Some(300), 210, None),
-    ("WEB-377", "Fehlermeldung bei leerem Warenkorb", "Fertig", "Normal", Some(60), 60, None),
+    ("WEB-412", "Sitzung läuft mitten im Formular ab", "In Arbeit", "Critical", Some(180), 60, None, 3),
+    ("WEB-398", "CSV-Export bricht bei Umlauten ab", "Offen", "Major", Some(90), 0, Some(0), 9),
+    ("WEB-431", "Preise in der Übersicht falsch gerundet", "Offen", "Major", Some(60), 0, Some(1), 1),
+    ("APP-87", "Push-Nachrichten kommen auf Android doppelt an", "Offen", "Major", Some(120), 0, None, 20),
+    ("OPS-33", "Backup-Skript auf den neuen Server umziehen", "Offen", "Normal", None, 0, None, 70),
+    ("WEB-420", "Treffer in der Suche hervorheben", "Offen", "Normal", Some(45), 0, None, 12),
+    ("APP-91", "Bilder vor dem Hochladen verkleinern", "Offen", "Normal", Some(240), 30, Some(5), 27),
+    ("WEB-405", "Fokus im Menü sichtbar machen", "Offen", "Normal", Some(150), 0, None, 41),
+    ("APP-64", "Konflikte beim Offline-Abgleich auflösen", "Offen", "Normal", Some(720), 0, Some(12), 58),
+    ("OPS-29", "Zertifikat der Testumgebung erneuern", "Offen", "Minor", Some(30), 0, Some(8), 34),
+    ("WEB-388", "Ladezeit der Startseite halbieren", "Review", "Normal", Some(300), 210, None, 16),
+    ("WEB-377", "Fehlermeldung bei leerem Warenkorb", "Fertig", "Normal", Some(60), 60, None, 6),
 ];
 
 pub fn columns() -> Vec<Column> {
@@ -30,16 +30,18 @@ pub fn columns() -> Vec<Column> {
 }
 
 pub fn tickets(today: NaiveDate) -> Vec<Ticket> {
-    let ticket = |(index, &(id, title, column, priority, estimate, spent, due)): (usize, &Row)| Ticket {
+    let ticket = |(index, &(id, title, column, priority, estimate, spent, due, age)): (usize, &Row)| Ticket {
         id: id.into(),
         title: title.into(),
         column: Some(column.into()),
         resolved: column == "Fertig",
+        resolved_on: (column == "Fertig").then(|| add_days(today, -1)),
         priority: Some(priority.into()),
         estimate,
         spent: Some(spent),
         due: due.map(|days| add_days(today, days)),
         board_index: index,
+        created: Some(add_days(today, -age)),
     };
     TICKETS.iter().enumerate().map(ticket).collect()
 }
@@ -141,5 +143,14 @@ mod tests {
         let wednesday: Minute = log.entries().iter().filter(|e| e.date == add_days(now.date_naive(), -1)).map(|e| e.end - e.start).sum();
         assert_eq!(wednesday, 8 * 60);
         assert!(log.entries().iter().all(|e| is_workday(e.date, &Settings::default()) && !(e.start < 13 * 60 && e.end > 12 * 60)));
+    }
+
+    #[test]
+    fn laesst_die_tickets_verschieden_alt_sein() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        let ages: Vec<_> = tickets(today).iter().map(|ticket| ticket.created.map(|created| (today - created).num_days())).collect();
+        // Von gestern bis vor zehn Wochen. Das Alter wandert mit dem Tag, an dem die Beispiele starten.
+        assert_eq!((ages.iter().min(), ages.iter().max()), (Some(&Some(1)), Some(&Some(70))));
+        assert_eq!(tickets(add_days(today, 30))[0].created, Some(add_days(today, 27)));
     }
 }

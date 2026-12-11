@@ -2,12 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Local, NaiveDate, TimeDelta};
+use chrono::{DateTime, Datelike, Local, NaiveDate, TimeDelta};
 use serde::{Deserialize, Serialize};
 
-use crate::planner::{Interval, subtract};
 use crate::time::{add_days, moment_of};
-use crate::types::{Clock, Minute, Moment};
+use crate::types::{Clock, FixedBlock, Minute, Moment};
+use crate::workday::{Interval, subtract};
 
 const DAY_END: Minute = 24 * 60;
 /// Kürzeres war ein Fehlgriff und wird nicht gespeichert.
@@ -206,6 +206,31 @@ impl TimeLog {
         true
     }
 
+    /// Die feste Zeit, zum Beispiel die Pause, die seit dem Start der Uhr begonnen hat und noch andauert.
+    /// Keine gibt es, wenn die Uhr erst in der festen Zeit gestartet wurde, und bei Arbeit ohne Ticket:
+    /// Wer „Daily“ stoppt, meint das Daily.
+    pub fn fixed_begun<'a>(&self, fixed: &'a [FixedBlock], now: DateTime<Local>) -> Option<&'a FixedBlock> {
+        let running = self.running.as_ref().filter(|running| !running.work.ticket.is_empty())?;
+        let (since, today) = (moment_of(running.since), moment_of(now));
+        let weekday = today.date.weekday().number_from_monday();
+        let begun = |block: &&FixedBlock| {
+            let inside = block.days.contains(&weekday) && block.start <= today.minute && today.minute < block.end;
+            inside && (since.date < today.date || since.minute < block.start)
+        };
+        fixed.iter().filter(begun).min_by_key(|block| block.start)
+    }
+
+    /// Hält die Uhr für eine begonnene feste Zeit an. Die Arbeit endet dort, wo die feste Zeit anfängt,
+    /// auch wenn Takt es erst etwas später merkt. Nennt, was angehalten wurde.
+    pub fn pause_for_fixed(&mut self, fixed: &[FixedBlock], now: DateTime<Local>) -> Option<(Work, FixedBlock)> {
+        let block = self.fixed_begun(fixed, now)?.clone();
+        let start =
+            now.date_naive().and_hms_opt(block.start as u32 / 60, block.start as u32 % 60, 0)?.and_local_timezone(Local).earliest()?;
+        let work = self.running.as_ref()?.work.clone();
+        self.stop(start);
+        Some((work, block))
+    }
+
     /// War Takt oder der PC zwischendurch aus, endet die Uhr beim letzten Lebenszeichen.
     pub fn interrupt(&mut self, alive: DateTime<Local>, now: DateTime<Local>) -> Option<Running> {
         let running = self.running.clone().filter(|_| now - alive > SILENCE)?;
@@ -317,19 +342,19 @@ impl TimeLog {
         blocks
     }
 
-    /// Was der Plan von der Uhr wissen muss: gestoppte Zeit je Ticket über alle Tage und das laufende Ticket.
+    /// Was Ziele und Listen von der Uhr wissen müssen: gestoppte Zeit je Ticket über alle Tage, die laufende Uhr
+    /// eingerechnet, und das zuletzt gestoppte Ticket.
     pub fn clock(&self, now: DateTime<Local>) -> Clock {
         let mut tracked: BTreeMap<String, Minute> = BTreeMap::new();
         for entry in self.entries.iter().filter(|e| !e.work.ticket.is_empty()) {
             *tracked.entry(entry.work.ticket.clone()).or_default() += entry.end - entry.start;
         }
-        let running = self.running.as_ref().filter(|r| !r.work.ticket.is_empty()).map(|r| {
-            *tracked.entry(r.work.ticket.clone()).or_default() += (now - r.since).num_minutes().max(0) as Minute;
-            (r.work.ticket.clone(), moment_of(r.since))
-        });
+        if let Some(running) = self.running.as_ref().filter(|r| !r.work.ticket.is_empty()) {
+            *tracked.entry(running.work.ticket.clone()).or_default() += (now - running.since).num_minutes().max(0) as Minute;
+        }
         let with_ticket = self.entries.iter().filter(|e| !e.work.ticket.is_empty());
         let latest = with_ticket.max_by_key(|e| (e.date, e.end)).map(|e| e.work.ticket.clone());
-        Clock { tracked, running, latest }
+        Clock { tracked, latest }
     }
 
     /// Gestoppte Zeit an einem Ticket über alle Tage
@@ -398,6 +423,50 @@ mod tests {
         let blocks = log.blocks(&[date(day)], moment_of(on(day, "23:59")));
         let shown = blocks.iter().filter(|b| !b.is_running());
         shown.map(|b| format!("{} {}-{}", b.work.label(), clock(b.start), clock(b.end))).collect::<Vec<_>>().join(", ")
+    }
+
+    fn pause(days: std::ops::RangeInclusive<u32>) -> Vec<FixedBlock> {
+        vec![FixedBlock { id: "pause".into(), title: "Pause".into(), days: days.collect(), start: 12 * 60, end: 13 * 60 }]
+    }
+
+    #[test]
+    fn haelt_die_uhr_an_wenn_die_pause_beginnt() {
+        let mut log = TimeLog::default();
+        log.start(work("A"), at("11:00"));
+        assert_eq!(log.pause_for_fixed(&pause(1..=7), at("11:59:59")), None);
+        // Takt merkt es eine halbe Minute zu spät: Die Arbeit endet trotzdem, wo die Pause anfängt.
+        let (stopped, block) = log.pause_for_fixed(&pause(1..=7), at("12:00:30")).unwrap();
+        assert_eq!((stopped.ticket.as_str(), block.title.as_str()), ("A", "Pause"));
+        assert_eq!(show(&log, 10), "A 11:00-12:00");
+        assert!(log.running().is_none());
+        assert_eq!(log.pause_for_fixed(&pause(1..=7), at("12:01")), None);
+    }
+
+    #[test]
+    fn laesst_die_uhr_in_der_pause_laufen_wenn_es_so_gewollt_ist() {
+        // In der Pause gestartet: Die Person arbeitet durch.
+        let mut log = TimeLog::default();
+        log.start(work("A"), at("12:10"));
+        assert_eq!(log.pause_for_fixed(&pause(1..=7), at("12:20")), None);
+        assert_eq!(log.running().unwrap().since, at("12:10"));
+
+        // Arbeit ohne Ticket ist oft selbst die feste Zeit, etwa das Daily.
+        let mut log = TimeLog::default();
+        log.start(Work::new("", "Daily"), at("11:55"));
+        assert_eq!(log.pause_for_fixed(&pause(1..=7), at("12:05")), None);
+
+        // Der 10. Dezember 2026 ist ein Donnerstag. Eine Pause nur am Wochenende gilt heute nicht.
+        let mut log = TimeLog::default();
+        log.start(work("A"), at("11:00"));
+        assert_eq!(log.pause_for_fixed(&pause(6..=7), at("12:05")), None);
+
+        // Über Nacht durchgelaufen: Die Uhr lief schon, als die Pause begann.
+        let mut log = TimeLog::default();
+        log.start(work("A"), at("12:10") - TimeDelta::days(1));
+        assert!(log.fixed_begun(&pause(1..=7), at("12:05")).is_some());
+
+        // Nach der Pause ist sie vorbei: Wer bis dahin nicht angehalten wurde, wird es auch nicht mehr.
+        assert_eq!(log.pause_for_fixed(&pause(1..=7), at("13:00")), None);
     }
 
     #[test]

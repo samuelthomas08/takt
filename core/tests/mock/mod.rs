@@ -6,6 +6,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
+use chrono::{Days, NaiveDate};
 use serde_json::{Value, json};
 
 pub const KEY: &str = "perm:test-schluessel";
@@ -64,19 +65,20 @@ impl Mock {
                 key = value.trim().into();
             }
         }
-        let path = request.split(' ').nth(1)?.split('?').next()?.to_string();
+        let target = request.split(' ').nth(1)?;
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
 
         let (status, header, body) = {
             let mut state = self.state();
             state.seen.push(format!("{} {path} {key}", request.split(' ').next()?));
             let found = |value: &Value| (200, String::new(), value.to_string());
             let error = |status, text: &str| (status, String::new(), json!({ "error": "x", "error_description": text }).to_string());
-            match path.as_str() {
+            match path {
                 _ if state.instead.is_some() => state.instead.clone()?,
                 _ if key != format!("Bearer {KEY}") => error(401, "Invalid token"),
                 "/api/users/me" => found(&json!({ "login": "alex", "fullName": "Alex Beispiel" })),
                 "/api/agiles/12-3" => found(&state.agile),
-                "/api/agiles/12-3/sprints/current" => found(&json!({ "issues": state.issues })),
+                "/api/agiles/12-3/sprints/current" => found(&json!({ "issues": asked(&state.issues, query) })),
                 _ => error(404, "Entity not found"),
             }
         };
@@ -110,13 +112,27 @@ fn agile() -> Value {
     })
 }
 
-/// Ein Ticket, wie YouTrack es liefert. `minutes` ist die Schätzung.
-pub fn issue(id: &str, title: &str, state: &str, priority: &str, minutes: Option<i64>) -> Value {
+/// Wie das echte YouTrack: Was `fields` nicht verlangt, kommt nicht mit. Nachgebaut ist das nur für `created`.
+fn asked(issues: &[Value], query: &str) -> Vec<Value> {
+    let mut issues = issues.to_vec();
+    if !query.contains("created") {
+        for issue in issues.iter_mut().filter_map(Value::as_object_mut) {
+            issue.remove("created");
+        }
+    }
+    issues
+}
+
+/// Ein Ticket, wie YouTrack es liefert. `minutes` ist die Schätzung, angelegt wurde es `age` Tage vor dem 10.12.2026.
+pub fn issue(id: &str, title: &str, state: &str, priority: &str, minutes: Option<i64>, age: u64) -> Value {
     let field = |name: &str, value: Value| json!({ "name": name, "projectCustomField": { "field": { "name": name } }, "value": value });
+    // Mittags, damit der Tag in jeder Zeitzone derselbe ist.
+    let created = (NaiveDate::from_ymd_opt(2026, 12, 10).unwrap() - Days::new(age)).and_hms_opt(12, 0, 0).unwrap();
     json!({
         "idReadable": id,
         "summary": title,
         "resolved": if state == "Fixed" { json!(1_766_145_600_000_i64) } else { Value::Null },
+        "created": created.and_utc().timestamp_millis(),
         "customFields": [
             field("State", json!({ "name": state })),
             field("Priority", json!({ "name": priority })),
@@ -128,10 +144,10 @@ pub fn issue(id: &str, title: &str, state: &str, priority: &str, minutes: Option
 
 fn issues() -> Vec<Value> {
     vec![
-        issue("WEB-101", "Anmeldung schlägt mit Umlauten fehl", "In Progress", "Critical", Some(120)),
-        issue("WEB-102", "Export als CSV anbieten", "Open", "Major", Some(90)),
-        issue("WEB-103", "Texte der Startseite überarbeiten", "Open", "Normal", None),
-        issue("WEB-104", "Suche findet keine Teilwörter", "Review", "Normal", Some(60)),
-        issue("WEB-105", "Alte Schnittstelle abschalten", "Fixed", "Minor", Some(240)),
+        issue("WEB-101", "Anmeldung schlägt mit Umlauten fehl", "In Progress", "Critical", Some(120), 3),
+        issue("WEB-102", "Export als CSV anbieten", "Open", "Major", Some(90), 20),
+        issue("WEB-103", "Texte der Startseite überarbeiten", "Open", "Normal", None, 45),
+        issue("WEB-104", "Suche findet keine Teilwörter", "Review", "Normal", Some(60), 70),
+        issue("WEB-105", "Alte Schnittstelle abschalten", "Fixed", "Minor", Some(240), 12),
     ]
 }

@@ -2,6 +2,14 @@
 
 Der Abschnitt einer Fassung ist zugleich der Text ihres Release auf GitHub und steht in Takt unter Einstellungen → Updates.
 
+## 2.2.0
+
+- **Ziele statt Zeitplan.** Die Seite „Geplant“ gibt es nicht mehr. Takt schlägt für jeden Tag bis zu fünf Tickets als Ziele vor, nach Priorität, Alter und Umfang. Du nimmst welche dazu oder streichst sie. Gearbeitet wird auf einer einzigen Seite.
+- **Die Uhr hält zur Pause an.** Beginnt eine feste Zeit, hält Takt das laufende Ticket von selbst an. Abstellen lässt sich das unter Einstellungen → Arbeitszeit.
+- **Zeiteinträge mit Struktur.** Die Blöcke im Kalender tragen einen Schimmer und ein feines Punktraster.
+
+Einstellungen, abgehakte Tickets und gestoppte Zeiten bleiben. Eigene Eingriffe in den alten Plan entfallen. Wer noch 2.0.0 aus der ZIP-Datei nutzt, lädt dieses eine Mal `Takt-Setup` von Hand.
+
 ## 2.1.0
 
 - **Einrichten mit einem Klick.** `Takt-Setup` legt Takt für dich an, mit Eintrag im Startmenü und auf Wunsch mit Start zusammen mit Windows. Adminrechte braucht es nicht. Entfernen geht über „Installierte Apps“.

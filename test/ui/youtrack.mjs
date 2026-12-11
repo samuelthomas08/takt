@@ -16,10 +16,12 @@ const agile = {
   },
 };
 const field = (name, value) => ({ name, projectCustomField: { field: { name } }, value });
-const issue = (id, title, state, priority, minutes, due = null) => ({
+/** `age`: angelegt so viele Tage vor dem 10.12.2026, dem Tag der Testläufe. Mittags, damit der Tag in jeder Zeitzone derselbe ist. */
+const issue = (id, title, state, priority, minutes, age, due = null) => ({
   idReadable: id,
   summary: title,
   resolved: state === 'Fixed' ? 1766145600000 : null,
+  created: Date.UTC(2026, 11, 10 - age, 12),
   customFields: [
     field('State', { name: state }),
     field('Priority', { name: priority }),
@@ -29,11 +31,11 @@ const issue = (id, title, state, priority, minutes, due = null) => ({
   ],
 });
 const issues = [
-  issue('WEB-101', 'Anmeldung schlägt mit Umlauten fehl', 'In Progress', 'Critical', 120),
-  issue('WEB-102', 'Export als CSV anbieten', 'Open', 'Major', 90, Date.UTC(2026, 11, 11, 12)),
-  issue('WEB-103', 'Texte der Startseite überarbeiten', 'Open', 'Normal', null),
-  issue('WEB-104', 'Suche findet keine Teilwörter', 'Review', 'Normal', 60),
-  issue('WEB-105', 'Alte Schnittstelle abschalten', 'Fixed', 'Minor', 240),
+  issue('WEB-101', 'Anmeldung schlägt mit Umlauten fehl', 'In Progress', 'Critical', 120, 3),
+  issue('WEB-102', 'Export als CSV anbieten', 'Open', 'Major', 90, 20, Date.UTC(2026, 11, 11, 12)),
+  issue('WEB-103', 'Texte der Startseite überarbeiten', 'Open', 'Normal', null, 45),
+  issue('WEB-104', 'Suche findet keine Teilwörter', 'Review', 'Normal', 60, 70),
+  issue('WEB-105', 'Alte Schnittstelle abschalten', 'Fixed', 'Minor', 240, 12),
 ];
 
 /** Startet das YouTrack auf diesem Rechner. `fail(503)` stellt eine Störung nach, `fail(0)` beendet sie. */
@@ -53,7 +55,11 @@ export async function startYoutrack(port = 8124) {
     if (!right) return send(401, { error: 'x', error_description: 'Invalid token' });
     if (url.pathname === '/api/users/me') return send(200, { login: 'alex', fullName: 'Alex Beispiel' });
     if (url.pathname === '/api/agiles/12-3') return send(200, agile);
-    if (url.pathname === '/api/agiles/12-3/sprints/current') return send(200, { issues });
+    if (url.pathname === '/api/agiles/12-3/sprints/current') {
+      // Wie das echte YouTrack: Was `fields` nicht verlangt, kommt nicht mit. Nachgebaut ist das nur für `created`.
+      const asked = (url.searchParams.get('fields') ?? '').includes('created');
+      return send(200, { issues: asked ? issues : issues.map(({ created, ...rest }) => rest) });
+    }
     send(404, { error: 'x', error_description: 'Entity not found' });
   });
   await new Promise((ok, fail) => server.once('error', fail).listen(port, '127.0.0.1', ok));
