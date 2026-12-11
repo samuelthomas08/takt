@@ -65,8 +65,10 @@ pub struct Settings {
     pub estimate_field: String,
     /// Welche der Farben ein Projekt trägt, zum Beispiel „APP“ die erste
     pub hues: BTreeMap<String, u8>,
-    /// Schließen lässt Takt im Infobereich weiterlaufen, statt es zu beenden.
+    /// Schließen lässt Takt als kleine Anzeige weiterlaufen, statt es zu beenden.
     pub keep_running: bool,
+    /// Beim Start und alle paar Stunden bei GitHub nach einer neueren Fassung fragen
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -83,6 +85,7 @@ impl Default for Settings {
             estimate_field: String::new(),
             hues: BTreeMap::new(),
             keep_running: true,
+            check_updates: true,
         }
     }
 }

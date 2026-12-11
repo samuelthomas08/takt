@@ -87,7 +87,7 @@ pub const CLASS: &str = "Takt.Anzeige";
 /// Auch ein zweiter Start von Takt schickt das: Das laufende holt dann sein Fenster nach vorn.
 pub const OPEN: usize = 1;
 const TOGGLE: usize = 2;
-const QUIT: usize = 3;
+pub const QUIT: usize = 3;
 /// Windows meldet damit, dass die Maus die Anzeige verlassen hat.
 const WM_MOUSELEAVE: u32 = 0x02a3;
 const MA_NOACTIVATE: LRESULT = 3;

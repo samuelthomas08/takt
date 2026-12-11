@@ -7,23 +7,27 @@ import { fileURLToPath } from 'node:url';
 import { connect } from './cdp.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const exe = path.join(here, '../../target/debug/Takt.exe');
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 /**
  * `now`: Uhrzeit, mit der die App startet, etwa '2026-12-10T10:07:00'. Ohne Angabe gilt die echte.
  * `fresh: false` startet mit dem Datenordner des letzten Laufs, so als wäre die App neu geöffnet worden.
  * `visible: true` zeigt das Fenster. Nur für Dinge, die sich unsichtbar nicht prüfen lassen.
+ * `args` und `env`: Aufrufzeile und zusätzliche Umgebung, etwa `--einrichten` mit `TAKT_SETUP`.
+ * `program`: welches der gebauten Programme startet, sonst Takt selbst.
  */
-export async function launch({ now = '', profile = 'lauf', fresh = true, port = 9340, visible = false } = {}) {
-  if (!fs.existsSync(exe)) throw new Error('Takt ist noch nicht gebaut. Erst: cargo build');
+export async function launch({ now = '', profile = 'lauf', fresh = true, port = 9340, visible = false, args = [], env = {}, program = 'Takt.exe' } = {}) {
+  const exe = path.join(here, '../../target/debug', program);
+  if (!fs.existsSync(exe)) throw new Error(`${program} ist noch nicht gebaut. Erst: cargo build`);
   const data = path.join(here, 'profile', profile);
-  if (fresh) fs.rmSync(data, { recursive: true, force: true });
+  // Die Browseransicht des letzten Laufs gibt ihre Dateien manchmal erst nach ein paar Sekunden frei.
+  if (fresh) fs.rmSync(data, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
   fs.mkdirSync(data, { recursive: true });
-  const child = spawn(exe, [], {
+  const child = spawn(exe, args, {
     stdio: 'ignore',
     env: {
       ...process.env,
+      ...env,
       TAKT_DATA: data,
       TAKT_NOW: now,
       TAKT_HIDDEN: visible ? '' : '1',

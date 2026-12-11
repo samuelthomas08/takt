@@ -10,6 +10,7 @@ mod popover;
 mod record;
 mod search;
 mod settings;
+pub mod setup;
 mod side;
 
 use std::cell::Cell;
@@ -257,6 +258,7 @@ fn Planner(inert: bool) -> Element {
                         IconButton { icon: icons::CHEVRON_RIGHT, label: "Weiter", keys: "→", disabled: shown.forward.is_none(), onclick: move |_| shown.forward.into_iter().for_each(go) }
                     }
                     span { class: "flex-1" }
+                    UpdateHint {}
                     SyncStatus {}
                     IconButton { icon: icons::SEARCH, label: "Suchen", keys: "Strg K", onclick: move |_| store::open_panel(Panel::Search) }
                     IconButton { icon: icons::SETTINGS, label: "Einstellungen", keys: "Strg ,", onclick: move |_| store::open_panel(Panel::Settings(Tab::Time)) }
@@ -270,6 +272,23 @@ fn Planner(inert: bool) -> Element {
                     record::Record { dates: shown.dates.clone(), week: view.span == Span::Week }
                 }
             }
+        }
+    }
+}
+
+/// Gibt es eine neuere Fassung, steht das oben in der Leiste. Ein Klick führt zu den Einzelheiten.
+fn UpdateHint() -> Element {
+    let update = store::UPDATE.read();
+    let Some(release) = update.release() else { return rsx! {} };
+    rsx! {
+        Button {
+            variant: Variant::Ghost,
+            class: "bg-tint px-3 text-accent-ink hover:bg-tint-hover",
+            label: "Update auf Version {release.version} ansehen",
+            onclick: move |_| store::open_panel(Panel::Settings(Tab::Update)),
+            Icon { shape: icons::DOWNLOAD, class: "size-4" }
+            span { class: "max-[1120px]:hidden", "Update" }
+            " {release.version}"
         }
     }
 }

@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "css": "tailwindcss -i assets/tailwind.css -o assets/app.css --minify",
-    "test:ui": "node test/ui/smoke.mjs"
+    "test:ui": "node test/ui/smoke.mjs",
+    "test:setup": "node test/ui/setup.mjs"
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.5",

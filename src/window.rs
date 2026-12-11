@@ -52,6 +52,32 @@ pub fn config(page: String) -> Config {
     }
 }
 
+/// Das Fenster zum Einrichten: klein, fest und in der Mitte. Es hat einen eigenen Namen bei Windows,
+/// damit es sich beim Beenden eines laufenden Takt nicht selbst trifft.
+pub fn setup_config(page: String) -> Config {
+    let window = WindowBuilder::new()
+        .with_title("Takt einrichten")
+        .with_inner_size(LogicalSize::new(880.0, 580.0))
+        .with_resizable(false)
+        .with_maximizable(false)
+        .with_decorations(false)
+        .with_visible(!system::hidden())
+        .with_undecorated_shadow(true)
+        .with_window_classname("Takt.Einrichtung");
+    let config = Config::new()
+        .with_window(window)
+        .with_menu(None)
+        .with_custom_index(page)
+        .with_background_color(if system::dark_theme() { (12, 12, 14, 255) } else { (255, 255, 255, 255) })
+        .with_data_directory(crate::setup::webview_folder())
+        .with_disable_context_menu(!cfg!(debug_assertions))
+        .with_on_window(|window, _| center(&window));
+    match Icon::from_resource(1, None) {
+        Ok(icon) => config.with_icon(icon),
+        Err(_) => config,
+    }
+}
+
 fn placement(window: &Window) -> Option<WINDOWPLACEMENT> {
     // SAFETY: WINDOWPLACEMENT besteht nur aus Zahlen, lauter Nullen sind ein gültiger Wert.
     let mut placement: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };

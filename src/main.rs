@@ -7,6 +7,7 @@
 
 mod badge;
 mod files;
+mod setup;
 mod store;
 mod system;
 mod ui;
@@ -42,7 +43,10 @@ fn page() -> String {
 }
 
 fn main() {
-    if system::first_instance() {
+    // Mit `--einrichten` oder `--entfernen` zeigt sich statt der App das Fenster zum Einrichten.
+    if setup::from_args().is_some() {
+        dioxus::LaunchBuilder::desktop().with_cfg(window::setup_config(page())).launch(ui::setup::Setup);
+    } else if system::first_instance() {
         dioxus::LaunchBuilder::desktop().with_cfg(window::config(page())).launch(ui::App);
     }
 }

@@ -500,3 +500,16 @@
     animation-delay: 0s !important;
   }
 }
+
+/* Balken beim Einrichten: Ein Stück läuft durch, solange gearbeitet wird. */
+@keyframes sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+.sweep {
+  animation: sweep 1.15s ease-in-out infinite;
+}

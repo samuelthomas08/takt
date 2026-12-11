@@ -1,0 +1,49 @@
+name: Veröffentlichung
+
+# Ein Tag wie v2.1.0 baut das fertige Takt und stellt es als Release bereit:
+# Takt-Setup-2.1.0.exe (danach sucht die Update-Suche der App) und die ZIP-Datei zum Auspacken.
+# Der Text des Release kommt aus CHANGELOG.md, er steht später auch in der App unter „Updates“.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  bauen:
+    name: Setup und ZIP
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Werkzeugkette
+        run: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - name: Fassung und Text
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($version -ne $cargo) { throw "Das Tag nennt $version, Cargo.toml nennt $cargo." }
+          # Der Abschnitt dieser Fassung: von seiner Überschrift bis zur nächsten.
+          $text = [regex]::Match((Get-Content CHANGELOG.md -Raw), "(?ms)^## $([regex]::Escape($version))[^\n]*\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
+          if (-not $text) { throw "In CHANGELOG.md fehlt der Abschnitt für $version." }
+          Set-Content -Path text.md -Value $text -Encoding utf8
+          "VERSION=$version" >> $env:GITHUB_ENV
+      # Die Reihenfolge zählt: Das Setup packt das fertige Takt ein.
+      - name: Takt bauen
+        run: cargo build --release --locked
+      - name: Setup bauen
+        run: cargo build --release --locked -p takt-setup
+      - name: Dateien
+        shell: pwsh
+        run: |
+          $setup = "Takt-Setup-$env:VERSION.exe"
+          Copy-Item target/release/Takt-Setup.exe $setup
+          if ((Get-Item $setup).Length -lt 2MB) { throw 'Im Setup steckt kein Takt.' }
+          Compress-Archive -Path target/release/Takt.exe, target/release/WebView2Loader.dll -DestinationPath "Takt-$env:VERSION-windows-x64.zip"
+      - name: Release anlegen
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME "Takt-Setup-$env:VERSION.exe" "Takt-$env:VERSION-windows-x64.zip" --title "Takt $env:VERSION" --notes-file text.md --verify-tag

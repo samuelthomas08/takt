@@ -10,6 +10,7 @@ pub const CHEVRON_LEFT: &str = r#"<path d="m15 18-6-6 6-6"/>"#;
 pub const CHEVRON_RIGHT: &str = r#"<path d="m9 18 6-6-6-6"/>"#;
 pub const CHEVRON_UP: &str = r#"<path d="m18 15-6-6-6 6"/>"#;
 pub const CHEVRONS_UP: &str = r#"<path d="m17 11-5-5-5 5"/><path d="m17 18-5-5-5 5"/>"#;
+pub const DOWNLOAD: &str = r#"<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>"#;
 pub const EQUAL: &str = r#"<line x1="5" x2="19" y1="9" y2="9"/><line x1="5" x2="19" y1="15" y2="15"/>"#;
 pub const EXTERNAL_LINK: &str =
     r#"<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#;

@@ -4,19 +4,21 @@ use dioxus::prelude::*;
 use takt_core::fields::role_of;
 use takt_core::time::{clock, parse_clock};
 use takt_core::types::{ColumnRole, FixedBlock, HUES, Minute, Settings, project_of};
+use takt_core::update::{self, LineKind};
 use takt_core::youtrack::Board;
 
 use super::icons;
 use super::parts::{Button, INPUT, Icon, Segmented, Switch, Variant, merge};
 use super::{HUE_NAMES, hue_class};
-use crate::store::{self, Mode, STATE, SYNC, Tab};
+use crate::store::{self, Mode, STATE, SYNC, Tab, UPDATE, Update};
 use crate::system;
 
 const DAYS: [&str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
-const TABS: [(Tab, &str, &str); 3] = [
+const TABS: [(Tab, &str, &str); 4] = [
     (Tab::Time, "Arbeitszeit", icons::CALENDAR_CLOCK),
     (Tab::Tickets, "Tickets", icons::LIST_CHECKS),
     (Tab::Youtrack, "YouTrack", icons::PLUG),
+    (Tab::Update, "Updates", icons::DOWNLOAD),
 ];
 
 #[component]
@@ -98,6 +100,9 @@ pub fn SettingsDialog(tab: Tab) -> Element {
                         },
                         Tab::Youtrack => rsx! {
                             YoutrackTab { draft, typed_key: key }
+                        },
+                        Tab::Update => rsx! {
+                            UpdateTab { draft }
                         },
                     }
                 }
@@ -281,6 +286,97 @@ fn TimeTab(draft: Signal<Settings>) -> Element {
                     span { class: "text-sm", "Takt mit Windows starten" }
                     Switch { label: "Mit Windows starten", checked: on, onchange: move |on| autostart.set(system::set_autostart(on)) }
                 }
+            }
+        }
+    }
+}
+
+#[component]
+fn UpdateTab(draft: Signal<Settings>) -> Element {
+    let update = UPDATE.read().clone();
+    let checks = draft.read().check_updates;
+    let busy = matches!(update, Update::Checking | Update::Loading(..));
+    let status = match &update {
+        _ if store::update_api().is_none() => "Beim Entwickeln sucht Takt nicht nach Updates.".to_string(),
+        Update::Unknown => "Noch nicht nach Updates gesucht.".into(),
+        Update::Checking => "Sucht nach Updates".into(),
+        Update::Current => "Du hast die neueste Fassung.".into(),
+        Update::Problem(problem) => problem.clone(),
+        Update::Available(release) | Update::Loading(release, _) | Update::Failed(release, _) => {
+            format!("Version {} ist da.", release.version)
+        }
+    };
+    rsx! {
+        section {
+            h3 { class: "text-[15px] font-semibold", "Takt {crate::setup::VERSION}" }
+            p { class: "mt-0.5 flex max-w-[58ch] items-center gap-2 text-sm text-pretty text-soft", role: "status",
+                if update == Update::Checking {
+                    Icon { shape: icons::LOADER, class: "size-4 shrink-0 animate-spin" }
+                }
+                "{status}"
+            }
+            if let Some(release) = update.release() {
+                div { class: "mt-3 rounded-2xl bg-ink/4 p-4",
+                    if !release.notes.is_empty() {
+                        div { class: "selectable max-h-44 space-y-1.5 overflow-y-auto text-sm text-pretty",
+                            for line in update::lines(&release.notes) {
+                                p { class: match line.kind {
+                                        LineKind::Heading => "pt-1 font-medium first:pt-0",
+                                        LineKind::Item => "relative pl-4 before:absolute before:top-[0.6em] before:left-0.5 before:size-1 before:rounded-full before:bg-soft",
+                                        LineKind::Text => "",
+                                    },
+                                    for (text, bold) in line.parts {
+                                        if bold {
+                                            span { class: "font-medium", "{text}" }
+                                        } else {
+                                            "{text}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Update::Failed(_, problem) = &update {
+                        p { role: "alert", class: "mt-3 text-sm text-pretty text-signal-ink", "{problem}" }
+                    }
+                    if let Update::Loading(_, percent) = &update {
+                        div { class: "mt-4 h-1.5 overflow-hidden rounded-full bg-ink/10", role: "progressbar", aria_label: "Update wird geladen",
+                            div { class: "h-full rounded-full bg-accent transition-[width] duration-200", style: "width: {percent}%" }
+                        }
+                        p { class: "mt-2 text-[13px] text-soft tabular-nums", "Lädt, {percent} %. Danach startet Takt neu." }
+                    } else {
+                        div { class: "mt-4 flex flex-wrap items-center gap-2",
+                            Button { variant: Variant::Primary, onclick: move |_| store::apply_update(),
+                                Icon { shape: icons::DOWNLOAD, class: "size-4" }
+                                if matches!(update, Update::Failed(..)) { "Noch einmal versuchen" } else { "Jetzt aktualisieren" }
+                            }
+                            if !release.page.is_empty() {
+                                Button {
+                                    variant: Variant::Ghost,
+                                    onclick: {
+                                        let page = release.page.clone();
+                                        move |_| system::open(&page)
+                                    },
+                                    "Auf GitHub ansehen"
+                                    Icon { shape: icons::ARROW_UP_RIGHT, class: "size-4" }
+                                }
+                            }
+                        }
+                        p { class: "mt-2.5 text-[13px] text-pretty text-soft", "Takt lädt das Update, schließt sich und startet neu. Die Uhr läuft dabei weiter, Einstellungen und gestoppte Zeiten bleiben." }
+                    }
+                }
+            } else if store::update_api().is_some() {
+                Button { class: "mt-3", disabled: busy, onclick: move |_| store::check_update(true),
+                    Icon { shape: icons::REFRESH, class: "size-4" }
+                    "Nach Updates suchen"
+                }
+            }
+        }
+
+        Group { title: "Von selbst suchen", hint: "Takt fragt beim Start und alle paar Stunden bei GitHub, ob es eine neuere Fassung gibt. Mehr als diese Anfrage wird nicht gesendet, und eingespielt wird nur, wenn du es sagst.",
+            label { class: "flex items-center justify-between gap-4",
+                span { class: "text-sm", "Nach Updates suchen" }
+                Switch { label: "Von selbst nach Updates suchen", checked: checks, onchange: move |on| draft.write().check_updates = on }
             }
         }
     }

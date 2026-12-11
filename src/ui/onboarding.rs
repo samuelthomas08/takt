@@ -102,7 +102,7 @@ const CARDS: [(&str, f64, f64, &str, i32, i32); 4] = [
 const HOUR: f64 = 12.0;
 
 /// Karten vom Board ordnen sich einmal zum Tagesplan und bleiben dann liegen.
-fn PlanPicture() -> Element {
+pub fn PlanPicture() -> Element {
     rsx! {
         section { aria_hidden: "true", class: "relative overflow-hidden bg-linear-to-br from-accent to-accent-deep",
             div { class: "dots absolute inset-0 opacity-20 mask-[radial-gradient(circle_at_80%_15%,#000,transparent_60%)]" }
@@ -117,7 +117,8 @@ fn PlanPicture() -> Element {
                     for (i , (title , start , end , x , y , turn)) in CARDS.into_iter().enumerate() {
                         div {
                             key: "{title}",
-                            class: "fly-in absolute inset-x-0 flex justify-between gap-3 rounded-2xl px-4 py-3 text-[15px] leading-6 font-medium",
+                            class: "fly-in absolute inset-x-0 flex justify-between gap-3 rounded-2xl px-4 text-[15px] leading-6 font-medium",
+                            class: if end - start < 1.0 { "items-center" } else { "py-3" },
                             class: if i == 1 { "bg-white text-[#1d37cf] shadow-[0_20px_40px_-16px_rgb(0_0_30/0.5)]" } else { "bg-[color-mix(in_oklab,var(--accent),#fff_20%)] text-white" },
                             style: "top: calc({(start - 8.0) * HOUR}% + 2px); height: calc({(end - start) * HOUR}% - 4px); --x: {x}; --y: {y}px; --turn: {turn}deg; --wait: {0.35 + i as f64 * 0.16:.2}s; --fade-wait: {0.1 + i as f64 * 0.08:.2}s",
                             span { class: "truncate", "{title}" }

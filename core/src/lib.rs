@@ -8,5 +8,6 @@ pub mod planner;
 pub mod time;
 pub mod track;
 pub mod types;
+pub mod update;
 pub mod view;
 pub mod youtrack;

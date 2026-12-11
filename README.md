@@ -22,7 +22,8 @@
 - **Kleine Anzeige am Bildschirm.** Ist das Fenster zu, zeigt eine schwebende Pille die laufende Zeit in der Farbe des Projekts.
 - **Eine Farbe je Projekt**, hell und dunkel nach der Einstellung von Windows.
 - **Liest nur.** Takt ändert in YouTrack nichts. Gestoppte Zeiten bleiben auf deinem PC, der API-Schlüssel liegt in der Anmeldeinformationsverwaltung von Windows.
-- **Klein und ohne Installer.** Das Programm hat knapp 8 MB und braucht weder Electron noch ein Konto.
+- **Klein.** Das Programm hat knapp 8 MB und braucht weder Electron noch ein Konto, zum Einrichten auch keine Adminrechte.
+- **Updates in der App.** Gibt es eine neuere Fassung, steht das oben im Fenster. Ein Klick lädt sie und spielt sie ein.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/geplant-dunkel.png">
@@ -33,10 +34,16 @@
 
 ## Starten
 
-1. Von der Seite [Releases](https://github.com/samuelthomas08/takt/releases/latest) die ZIP-Datei laden und entpacken.
-2. `Takt.exe` öffnen. Die Datei `WebView2Loader.dll` muss im selben Ordner liegen.
+1. Von der Seite [Releases](https://github.com/samuelthomas08/takt/releases/latest) `Takt-Setup` laden und öffnen.
+2. „Einrichten“ wählen. Takt steht danach im Startmenü und startet.
+
+<img src="docs/einrichten.png" alt="Das Fenster von Takt-Setup: links zwei Schalter und der Knopf „Einrichten“, rechts ein Tagesplan als Bild" width="720">
+
+Das Setup legt Takt nur für dich an, unter `%LOCALAPPDATA%\Programs\Takt`, und braucht keine Adminrechte. Zwei Schalter entscheiden, ob Takt mit Windows startet und ob eine Verknüpfung auf dem Desktop liegt. Wer nichts einrichten will, nimmt die ZIP-Datei von derselben Seite: entpacken und `Takt.exe` öffnen, `WebView2Loader.dll` muss im selben Ordner liegen.
 
 Takt braucht Windows 10 oder 11 mit der WebView2-Laufzeit, die bei Windows 11 dabei ist. Das Programm ist nicht signiert. Windows fragt deshalb beim ersten Start nach: „Weitere Informationen“ → „Trotzdem ausführen“. Wer lieber selbst baut, findet den Weg unter „Entwickeln“.
+
+**Entfernen:** in Windows unter Einstellungen → Apps → Installierte Apps. Takt fragt, ob Einstellungen und gestoppte Zeiten bleiben sollen.
 
 Beim ersten Start fragt Takt nach zwei Dingen:
 
@@ -46,6 +53,14 @@ Beim ersten Start fragt Takt nach zwei Dingen:
 Mit „Mit Beispielen ansehen“ lässt sich alles ohne YouTrack ausprobieren.
 
 **Umstieg von Tagwerk**, der früheren Fassung mit Anmeldefenster: Beim ersten Start übernimmt Takt Einstellungen und eigene Reihenfolge aus `%APPDATA%\Tagwerk`. Der alte Ordner bleibt, wie er ist. Das alte Programm kannst du danach deinstallieren.
+
+## Updates
+
+Takt fragt beim Start und danach alle sechs Stunden bei GitHub nach der neuesten Fassung. Gibt es eine, steht oben im Fenster „Update“ mit der Nummer. Unter Einstellungen → Updates steht, was neu ist. „Jetzt aktualisieren“ lädt das Setup, prüft Größe und Prüfsumme, schließt Takt, spielt die neue Fassung ein und startet sie wieder. Von selbst wird nichts eingespielt.
+
+- Die Anfrage geht an `api.github.com` und enthält nichts über dich, dein Board oder deine Zeiten. Geladen wird nur von den Releases dieses Projekts.
+- Der Schalter „Nach Updates suchen“ stellt die Suche ab. Von Hand geht sie weiter.
+- Liegt Takt aus der ZIP-Datei in einem eigenen Ordner, landet die neue Fassung in demselben Ordner.
 
 ## Gemacht
 
@@ -132,6 +147,7 @@ rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --compon
 | `cargo clippy --workspace --all-targets` | Prüfung des Codes |
 | `cargo fmt --all` | Einheitliche Form |
 | `cargo build --release` | Fertiges Programm in `target\release`: `Takt.exe` und `WebView2Loader.dll` gehören zusammen |
+| `cargo build --release -p takt-setup` | Danach: `Takt-Setup.exe`, in dem das eben gebaute Takt steckt |
 
 **Aussehen ändern** (braucht Node.js): Die Klassen stehen in `src/ui`, die eigenen Regeln in `assets/tailwind.css`. Daraus entsteht `assets/app.css`, das ins Programm eingebettet wird. Nach jeder Änderung an Klassen:
 
@@ -145,22 +161,29 @@ npm run css
 
 Klassennamen müssen im Quelltext ausgeschrieben sein. Zusammengesetzte Namen findet Tailwind nicht. Werte, die sich erst zur Laufzeit ergeben, gehören in `style`.
 
-**Ganze App testen:** `npm run test:ui` nach `cargo build`. Der Lauf startet Takt unsichtbar gegen ein nachgebautes YouTrack (`test/ui/youtrack.mjs`) und steuert es fern. Dafür kennt das Entwicklerprogramm (nicht das fertige) drei Umgebungsvariablen:
+**Ganze App testen:** `npm run test:ui` nach `cargo build`. Der Lauf startet Takt unsichtbar gegen ein nachgebautes YouTrack (`test/ui/youtrack.mjs`) und steuert es fern. Dafür kennt das Entwicklerprogramm (nicht das fertige) ein paar Umgebungsvariablen:
 
 | Variable | Wirkung |
 | --- | --- |
 | `TAKT_DATA` | Eigener Datenordner statt `%APPDATA%\Takt`. Die Marke oben links heißt dann „Testlauf“ |
 | `TAKT_NOW` | Gestellte Uhr, zum Beispiel `2026-12-10T10:07:00`. Sie läuft von dort weiter |
 | `TAKT_HIDDEN` | `1` hält das Fenster unsichtbar |
+| `TAKT_SETUP` | Ordner, in dem Einrichten und Entfernen alles anlegen: Programm, Startmenü, Desktop. Windows erfährt nichts davon |
+| `TAKT_UPDATE` | Adresse, unter der die Update-Suche statt GitHub fragt. Ohne sie sucht das Entwicklerprogramm nie |
+
+**Einrichten und Updates testen:** `npm run test:setup` nach `cargo build` und `cargo build -p takt-setup`. Der Lauf richtet Takt in einem Testordner ein, lässt die App von einem nachgebauten GitHub eine neuere Fassung laden und einspielen und entfernt alles wieder.
 
 Ein Schlüssel steht nur in einem Fall in einer Datei: in einem Testlauf gegen ein YouTrack auf dem eigenen Rechner. Für jede andere Adresse gilt auch im Testlauf die Anmeldeinformationsverwaltung.
 
 **Aufbau:**
 
-- `core/` enthält alles ohne Oberfläche: Planung (`planner.rs`, `day.rs`), Zeiterfassung (`track.rs`), YouTrack (`youtrack.rs`, `fields.rs`) und Beispieldaten.
-- `src/` ist das Programm: Zustand und Abläufe (`store.rs`), Dateien und Schlüssel (`files.rs`), Windows (`system.rs`, `window.rs`), die kleine Anzeige am Bildschirm (`badge.rs`) und die Oberfläche in `src/ui`.
+- `core/` enthält alles ohne Oberfläche: Planung (`planner.rs`, `day.rs`), Zeiterfassung (`track.rs`), YouTrack (`youtrack.rs`, `fields.rs`), die Update-Suche (`update.rs`) und Beispieldaten.
+- `src/` ist das Programm: Zustand und Abläufe (`store.rs`), Dateien und Schlüssel (`files.rs`), Windows (`system.rs`, `window.rs`), die kleine Anzeige am Bildschirm (`badge.rs`), Einrichten und Entfernen (`setup.rs`) und die Oberfläche in `src/ui`.
+- `setup/` ist `Takt-Setup.exe`: Es trägt das fertige Takt in sich, packt es aus und startet es mit `--einrichten`. Das Fenster des Setups ist also Takt selbst.
 - `assets/` enthält Stylesheet, Schrift, Symbol und `page.js`, das einzige JavaScript: Es reicht Tasten und Mausbewegungen weiter, die die Oberfläche sonst nicht erreichen.
 - `vendor/` enthält `WebView2Loader.dll` und drei kleine angepasste Pakete, mit denen der Bau ohne Visual Studio gelingt. Die Gründe stehen in den Dateien selbst.
+
+**Veröffentlichen:** Fassung in `Cargo.toml` hochzählen, den Abschnitt in `CHANGELOG.md` schreiben, dann ein Tag wie `v2.1.0` hochladen. `.github/workflows/release.yml` baut daraus Setup und ZIP-Datei und legt das Release an. Erst damit finden ältere Fassungen das Update.
 
 ## Lizenz
 

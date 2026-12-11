@@ -2,6 +2,7 @@
 //! Jede Änderung lässt sich zurücknehmen.
 
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveDate, TimeDelta, TimeZone, Timelike};
@@ -13,10 +14,11 @@ use takt_core::planner::{Interval, Plan, build_plan};
 use takt_core::time::{clock, duration, moment_of};
 use takt_core::track::{TimeLog, Work};
 use takt_core::types::{Adjust, Clock, Column, Minute, Moment, PlanState, Settings};
+use takt_core::update::{self, Release};
 use takt_core::view::{stopwatch, tracked};
 use takt_core::youtrack::{Board, Client, Problem, ProblemKind, Snapshot};
 
-use crate::{badge, files, system};
+use crate::{badge, files, setup, system};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -71,6 +73,7 @@ pub enum Tab {
     Time,
     Tickets,
     Youtrack,
+    Update,
 }
 
 /// Wofür im Suchfenster ein Ticket gewählt wird
@@ -147,6 +150,7 @@ pub static SELECTED: GlobalSignal<Option<Selected>> = Signal::global(|| None);
 pub static PANEL: GlobalSignal<Option<Panel>> = Signal::global(|| None);
 pub static TOAST: GlobalSignal<Option<Toast>> = Signal::global(|| None);
 pub static CUT: GlobalSignal<Option<Cut>> = Signal::global(|| None);
+pub static UPDATE: GlobalSignal<Update> = Signal::global(Update::default);
 
 /// Was vor einer Änderung galt
 struct Past {
@@ -160,6 +164,8 @@ thread_local! {
     /// Letztes Lebenszeichen der Uhr
     static ALIVE: Cell<Option<DateTime<Local>>> = const { Cell::new(None) };
     static LAST_ATTEMPT: Cell<Option<DateTime<Local>>> = const { Cell::new(None) };
+    /// Wann zuletzt nach einem Update gesucht wurde
+    static LAST_UPDATE_CHECK: Cell<Option<DateTime<Local>>> = const { Cell::new(None) };
     static SAVED: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
@@ -650,6 +656,115 @@ pub fn start_demo() {
     reset_view();
 }
 
+// ── Updates ─────────────────────────────────────────────────────────────────
+
+/// Was Takt über neuere Fassungen weiß
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Update {
+    /// Noch nicht gesucht
+    #[default]
+    Unknown,
+    Checking,
+    /// Es gibt nichts Neueres.
+    Current,
+    /// Die Suche ist gescheitert, etwa ohne Netz.
+    Problem(String),
+    Available(Release),
+    /// Das Setup wird geladen, so viele Prozent sind da.
+    Loading(Release, u8),
+    Failed(Release, String),
+}
+
+impl Update {
+    /// Die neuere Fassung, falls eine bekannt ist
+    pub fn release(&self) -> Option<&Release> {
+        match self {
+            Update::Available(release) | Update::Loading(release, _) | Update::Failed(release, _) => Some(release),
+            _ => None,
+        }
+    }
+}
+
+static LOADED: AtomicU64 = AtomicU64::new(0);
+
+/// Wo Takt nach Updates fragt. Beim Entwickeln nirgends, außer ein Test nennt mit `TAKT_UPDATE` einen nachgebauten Server.
+pub fn update_api() -> Option<String> {
+    if cfg!(debug_assertions) { std::env::var("TAKT_UPDATE").ok().filter(|api| !api.is_empty()) } else { Some(update::API.into()) }
+}
+
+fn update_folder() -> std::path::PathBuf {
+    system::test_folder().unwrap_or_else(std::env::temp_dir).join("Takt-Update")
+}
+
+/// Sucht nach einer neueren Fassung. Von selbst geschieht das leise: Ohne Netz bleibt alles, wie es ist.
+pub fn check_update(by_hand: bool) {
+    let Some(api) = update_api() else { return };
+    let busy = matches!(*UPDATE.peek(), Update::Checking | Update::Loading(..));
+    if busy || !(by_hand || STATE.peek().settings.check_updates) {
+        return;
+    }
+    LAST_UPDATE_CHECK.set(Some(system::now()));
+    let before = UPDATE.peek().clone();
+    if by_hand {
+        *UPDATE.write() = Update::Checking;
+    }
+    spawn_forever(async move {
+        let found =
+            tokio::task::spawn_blocking(move || update::latest(&api)).await.unwrap_or_else(|_| Err("Die Suche wurde abgebrochen.".into()));
+        let next = match found {
+            Ok(Some(release)) if update::newer(&release.version, setup::VERSION) => Update::Available(release),
+            Ok(_) => Update::Current,
+            Err(problem) if by_hand => Update::Problem(problem),
+            Err(_) => before,
+        };
+        if *UPDATE.peek() != next {
+            *UPDATE.write() = next;
+        }
+    });
+}
+
+/// Lädt das Setup der neueren Fassung, startet es und beendet Takt. Das Setup ersetzt das Programm und startet es wieder.
+pub fn apply_update() {
+    let Some(release) = UPDATE.peek().release().cloned() else { return };
+    if matches!(*UPDATE.peek(), Update::Loading(..)) {
+        return;
+    }
+    let Some(asset) = release.setup.clone() else {
+        // Ohne Setup in der Veröffentlichung bleibt nur ihre Seite.
+        return system::open(&release.page);
+    };
+    LOADED.store(0, Ordering::Relaxed);
+    *UPDATE.write() = Update::Loading(release.clone(), 0);
+    let size = asset.size.max(1);
+    spawn_forever(async move {
+        loop {
+            // Erst lesen, dann schreiben: Solange der Blick auf den Stand offen ist, lässt er sich nicht ändern.
+            let now = UPDATE.peek().clone();
+            let Update::Loading(release, shown) = now else { break };
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let percent = (LOADED.load(Ordering::Relaxed) * 100 / size).min(100) as u8;
+            if percent != shown && matches!(*UPDATE.peek(), Update::Loading(..)) {
+                *UPDATE.write() = Update::Loading(release, percent);
+            }
+        }
+    });
+    spawn_forever(async move {
+        let work = tokio::task::spawn_blocking(move || {
+            update::download(&asset, &update_folder(), &|loaded| LOADED.store(loaded, Ordering::Relaxed))
+        });
+        let started = work.await.unwrap_or_else(|_| Err("Das Laden wurde abgebrochen.".into())).and_then(|file| {
+            let mut setup = std::process::Command::new(&file);
+            setup.arg("--aktualisieren").arg("--ziel").arg(setup::update_target());
+            setup.spawn().map(drop).map_err(|error| format!("Das Update ließ sich nicht starten ({error})."))
+        });
+        match started {
+            // Das Setup wartet, bis Takt beendet ist.
+            Ok(()) => crate::window::quit(),
+            Err(problem) => *UPDATE.write() = Update::Failed(release, problem),
+        }
+    });
+}
+
 // ── Start, Uhr und Speichern ────────────────────────────────────────────────
 
 fn load_log() {
@@ -707,6 +822,9 @@ pub fn boot() {
     }
     // Beim Öffnen immer frisch lesen; die Uhr übernimmt danach die regelmäßigen Abgleiche.
     scan();
+    // Ein früher geladenes Setup hat seine Arbeit getan.
+    let _ = std::fs::remove_dir_all(update_folder());
+    check_update(false);
     spawn_forever(async {
         loop {
             let rest = 1000 - u64::from(system::now().timestamp_subsec_millis().min(999));
@@ -733,6 +851,10 @@ fn tick() {
         if LOG.peek().running().is_some() && SYNC.peek().mode != Mode::Demo {
             files::save_alive(time);
         }
+    }
+
+    if LAST_UPDATE_CHECK.get().is_none_or(|last| time - last >= TimeDelta::hours(6)) {
+        check_update(false);
     }
 
     // Ohne Netz (VPN noch aus?) öfter versuchen, bei einem falschen Schlüssel auf die Person warten.

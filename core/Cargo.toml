@@ -15,3 +15,4 @@ ureq = { version = "3.6", default-features = false, features = ["native-tls-no-d
 
 # Nicht selbst benutzt, nur festgehalten: Ab 0.1.31 braucht es beim Bauen ein `dlltool`.
 schannel = "=0.1.30"
+sha2 = "0.11.3"
