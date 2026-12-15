@@ -2,6 +2,7 @@
 
 use chrono::NaiveDate;
 
+use crate::calendar::Event;
 use crate::time::iso_weekday;
 use crate::types::{Minute, Settings};
 
@@ -87,5 +88,26 @@ fn free_time(date: NaiveDate, settings: &Settings) -> Vec<Interval> {
 
 /// Arbeitszeit eines Tages ohne feste Zeiten
 pub fn capacity(date: NaiveDate, settings: &Settings) -> Minute {
-    free_time(date, settings).into_iter().map(Interval::len).sum()
+    capacity_beside(date, settings, &[])
+}
+
+/// Was von der Arbeitszeit neben den Terminen bleibt. Sie dürfen sich überschneiden.
+pub fn capacity_beside(date: NaiveDate, settings: &Settings, events: &[Event]) -> Minute {
+    let free = events.iter().map(Event::span).fold(free_time(date, settings), subtract);
+    free.into_iter().map(Interval::len).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zieht_termine_von_der_arbeitszeit_ab() {
+        let (date, settings) = (NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(), Settings::default());
+        let event = |start: Minute, end: Minute| Event { date, start, end, title: String::new() };
+        assert_eq!(capacity(date, &settings), 8 * 60);
+        // Zwei gleichzeitige Termine, einer in die Pause hinein, einer nach Feierabend
+        let events = [event(540, 600), event(570, 630), event(690, 750), event(1140, 1200)];
+        assert_eq!(capacity_beside(date, &settings, &events), 8 * 60 - 90 - 30);
+    }
 }

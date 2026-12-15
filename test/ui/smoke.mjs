@@ -248,6 +248,46 @@ try {
   check('Die Einstellungen sind erhalten', kept && kept.includes('"defaultEstimate":45') && kept.includes('"hues":{"WEB":0}') && kept.includes('"version":2'), kept ? kept.match(/"settings":\{[^[]*/)?.[0] : 'state.json ohne Ziele');
   check('Vom alten Plan steht nichts mehr in der Datei', kept && !/"(face|front|pins|planned|hidden)"/.test(kept), kept ? kept.match(/"adjust":.*$/)?.[0] : '');
 
+  // Kalenderabo: aufnehmen, in die Zukunft blättern, und beim Termin hält die Uhr an.
+  const meetings = () => c.ev('[...document.querySelectorAll("[data-event]")].map((e) => e.dataset.event + " " + e.title)');
+  const forward = () => c.ev('document.querySelector(\'header button[aria-label^="Weiter"]\').disabled');
+  check('Ohne Kalenderabo führt nichts in die Zukunft', (await forward()) && (await meetings()).length === 0, JSON.stringify(await meetings()));
+  await c.key(',', { ctrl: true });
+  await until(async () => (await c.text('[role=dialog] nav button')).includes('Kalender'));
+  await c.tap('[role=dialog] nav button', 'Kalender');
+  const field = '[aria-label="Adresse des Kalenders"]';
+  await until(() => c.ev(`!!document.querySelector('${field}')`));
+  await fill(field, youtrack.board);
+  await c.key('Enter');
+  check('Was kein Kalender ist, wird abgelehnt', await until(async () => (await one('[role=dialog] [role=alert]')).length > 10), await one('[role=dialog]'));
+  await fill(field, youtrack.calendar);
+  await c.key('Enter');
+  check('Das Abo steht in den Einstellungen', await until(async () => (await one('[data-calendar]')).includes('Team')), await one('[role=dialog]'));
+  await c.key('Escape');
+  await until(async () => (await c.text('[role=dialog]')).length === 0);
+  check('Der Termin von heute steht im Kalender', await until(async () => same(await meetings(), ['2026-12-10 Termin mit Kunde, 14:00–15:00'])), JSON.stringify(await meetings()));
+  await c.key('ArrowRight');
+  check('Morgen steht der Termin aus der Serie, der Feiertag nicht', await until(async () => same(await meetings(), ['2026-12-11 Runde, 09:30–10:00'])), JSON.stringify(await meetings()));
+  check('Über dem Tag steht, was ansteht und was frei bleibt', (await one('main')).includes('1 Termin, 30') && (await one('main')).includes('neben Terminen frei'), (await one('main')).slice(0, 300));
+  await c.key('w');
+  await c.key('ArrowRight');
+  check('Auch die nächste Woche zeigt ihre Termine', await until(async () => same(await meetings(), ['2026-12-18 Runde, 09:30–10:00'])), JSON.stringify(await meetings()));
+  await c.key('t');
+  await c.key('d');
+  await c.key('p');
+  await until(async () => (await card('Laufende Uhr')) !== '');
+  await sleep(300);
+  const last = c.logs;
+  await app.stop();
+  app = await launch({ now: '2026-12-10T14:00:20', fresh: false });
+  c = app.page;
+  await until(noticed);
+  await runOn();
+  check('Der Termin hält die Uhr an', await until(async () => (await one('.toast')).includes('Termin mit Kunde: Uhr für WEB-101 angehalten')), `${await one('.toast')} ${JSON.stringify(await c.text('aside section'))}`);
+  check('Die Arbeit endet, wo der Termin anfängt', await until(async () => (await blocks()).some((label) => label.endsWith('–14:00'))), JSON.stringify(await blocks()));
+  check('Die Adresse des Kalenders steht nicht bei den Einstellungen', !fs.readFileSync(file, 'utf8').includes('team.ics') && fs.readFileSync(path.join(app.data, 'calendars.json'), 'utf8').includes('team.ics'));
+  c.logs.push(...last);
+
   check('Keine Fehler in der Oberfläche',!c.logs.some((line) => line.startsWith('FEHLER') || line.startsWith('error')), c.logs.join(' | '));
 } catch (error) {
   check('Durchlauf bis zum Ende', false, error.stack);

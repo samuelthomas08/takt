@@ -16,6 +16,7 @@ use std::cell::Cell;
 use chrono::NaiveDate;
 use dioxus::prelude::*;
 use parts::{Button, Icon, IconButton, Mark, Segmented, Variant};
+use takt_core::calendar::AHEAD;
 use takt_core::time::{add_days, monday_of};
 use takt_core::types::HUES;
 use takt_core::view::{ago_label, week_dates};
@@ -23,7 +24,7 @@ use takt_core::workday::is_workday;
 use takt_core::youtrack::{Board, ProblemKind};
 
 use crate::store::{
-    self, LOG, Mode, NOW, PANEL, Panel, SELECTED, STATE, SYNC, Span, TOAST, Tab, VIEW, ZOOM, ZOOM_FLOOR, ZOOM_MAX, ZOOM_STEP,
+    self, CALENDARS, LOG, Mode, NOW, PANEL, Panel, SELECTED, STATE, SYNC, Span, TOAST, Tab, VIEW, ZOOM, ZOOM_FLOOR, ZOOM_MAX, ZOOM_STEP,
 };
 use crate::system;
 use crate::window::Controls;
@@ -45,24 +46,29 @@ pub static SHOWN: GlobalMemo<Shown> = Memo::global(|| {
     let (view, now) = (VIEW(), NOW());
     let state = STATE.read();
     let week = view.span == Span::Week;
-    // Gemachtes reicht beliebig weit zurück, aber nie in die Zukunft.
+    // Gemachtes reicht beliebig weit zurück, aber nie in die Zukunft. Was noch kommt, sind die Termine aus den Abos.
     let log = LOG.read();
     let today = now.date;
-    let date = view.cursor.unwrap_or(today).min(today);
+    let last = if CALENDARS.read().is_empty() { today } else { add_days(today, AHEAD) };
+    let date = view.cursor.unwrap_or(today).min(last);
     if week {
-        let this_week = monday_of(date) == monday_of(today);
-        let next = add_days(date, 7);
+        let this_week = |day: NaiveDate| monday_of(day) == monday_of(today);
+        // Zur laufenden Woche führt „heute“, damit sie mit dem Tag weiterwandert.
+        let to = |day: NaiveDate| (!this_week(day)).then_some(day);
+        let (before, next) = (add_days(date, -7), add_days(date, 7));
         return Shown {
             dates: week_dates(date, &state.settings, &log),
-            is_start: this_week,
-            back: Some(Some(add_days(date, -7))),
-            forward: (!this_week).then(|| (monday_of(next) != monday_of(today)).then_some(next)),
+            is_start: this_week(date),
+            back: Some(to(before)),
+            forward: (monday_of(next) <= last).then(|| to(next)),
         };
     }
     let counts = |day: &NaiveDate| is_workday(*day, &state.settings) || log.has_entries(*day);
-    let before = (1..=31).map(|days| add_days(date, -days)).find(counts).or_else(|| log.day_before(date));
-    let after = (1..).map(|days| add_days(date, days)).take_while(|day| *day <= today).find(|day| *day == today || counts(day));
-    Shown { dates: vec![date], is_start: date == today, back: before.map(Some), forward: after.map(|day| (day != today).then_some(day)) }
+    let stop = |day: &NaiveDate| *day == today || counts(day);
+    let before = (1..=31).map(|days| add_days(date, -days)).find(stop).or_else(|| log.day_before(date));
+    let after = (1..=AHEAD).map(|days| add_days(date, days)).take_while(|day| *day <= last).find(stop);
+    let to = |day: NaiveDate| (day != today).then_some(day);
+    Shown { dates: vec![date], is_start: date == today, back: before.map(to), forward: after.map(to) }
 });
 
 /// Blättert zu einem anderen Tag oder einer anderen Woche.
@@ -138,7 +144,7 @@ fn keys(event: KeyboardEvent) {
     if held.ctrl() {
         match letter.as_str() {
             "z" => store::undo(),
-            "r" => store::scan(),
+            "r" => store::refresh(),
             "," => store::open_panel(Panel::Settings(Tab::Time)),
             "+" | "=" => store::zoom_by(ZOOM_STEP),
             "-" => store::zoom_by(1.0 / ZOOM_STEP),
@@ -148,7 +154,7 @@ fn keys(event: KeyboardEvent) {
         return event.prevent_default();
     }
     if key == Key::F5 {
-        return store::scan();
+        return store::refresh();
     }
     if held.alt() || held.meta() || SELECTED.peek().is_some() {
         return;
@@ -282,7 +288,7 @@ fn SyncStatus() -> Element {
         if let Some(ago) = ago {
             span { class: "truncate px-1 text-[13px] text-soft tabular-nums", "{ago}" }
         }
-        IconButton { icon: icons::REFRESH, motion: "group-hover/icon:rotate-180", label: "Jetzt aktualisieren", keys: "Strg R", onclick: move |_| store::scan() }
+        IconButton { icon: icons::REFRESH, motion: "group-hover/icon:rotate-180", label: "Jetzt aktualisieren", keys: "Strg R", onclick: move |_| store::refresh() }
     }
 }
 
@@ -314,7 +320,7 @@ fn Banner() -> Element {
             } else if empty {
                 Button { class: "h-8", onclick: move |_| show_board(), "Board ansehen" }
             }
-            Button { class: "h-8", disabled: busy, onclick: move |_| store::scan(), "Erneut versuchen" }
+            Button { class: "h-8", disabled: busy, onclick: move |_| store::refresh(), "Erneut versuchen" }
         }
     }
 }

@@ -2,6 +2,7 @@
 
 use chrono::{Datelike, NaiveDate};
 
+use crate::calendar::Event;
 use crate::time::{add_days, clock, duration, monday_of, relative_day};
 use crate::track::{Block, TimeLog, totals};
 use crate::types::{Minute, Moment, Settings};
@@ -35,6 +36,16 @@ pub fn done_summary(blocks: &[Block], date: NaiveDate, now: Moment) -> String {
         format!("Seit {} {what} gearbeitet.", clock(first.start))
     } else {
         format!("Von {} bis {} {what} gearbeitet.", clock(first.start), clock(last))
+    }
+}
+
+/// Ein Satz zu den Terminen von Tagen, die noch kommen: „3 Termine, zusammen 2 h.“
+pub fn events_summary(events: &[Event]) -> String {
+    let minutes: Minute = events.iter().map(|event| event.span().len()).sum();
+    match events.len() {
+        0 => "Keine Termine.".into(),
+        1 => format!("1 Termin, {}.", duration(minutes)),
+        count => format!("{count} Termine, zusammen {}.", duration(minutes)),
     }
 }
 
@@ -106,6 +117,14 @@ mod tests {
         assert_eq!(due_label(date(9), date(10)), ("überfällig".into(), true));
         assert_eq!(due_label(date(10), date(10)), ("fällig heute".into(), true));
         assert_eq!(due_label(date(14), date(10)), ("fällig Montag".into(), false));
+    }
+
+    #[test]
+    fn fasst_kommende_termine_zusammen() {
+        let event = |start, end| Event { date: date(11), start, end, title: "X".into() };
+        assert_eq!(events_summary(&[]), "Keine Termine.");
+        assert_eq!(events_summary(&[event(540, 570)]), "1 Termin, 30\u{a0}min.");
+        assert_eq!(events_summary(&[event(540, 570), event(600, 690)]), "2 Termine, zusammen 2\u{a0}h.");
     }
 
     #[test]

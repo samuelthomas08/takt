@@ -216,6 +216,17 @@
   background: repeating-linear-gradient(-45deg, var(--line) 0 1px, transparent 1px 8px);
 }
 
+/* Termine aus einem Kalenderabo: eine Karte mit Rand. Feste Zeiten sind schraffiert, gestoppte Zeit ist gefüllt. */
+.meeting {
+  background: light-dark(var(--card), color-mix(in oklab, var(--ink) 5%, var(--bg)));
+  border: 1px solid color-mix(in oklab, var(--ink) 20%, transparent);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.05);
+  animation: fade-in 0.25s backwards;
+}
+.meeting-on {
+  border-color: color-mix(in oklab, var(--ink) 55%, transparent);
+}
+
 .dots {
   background-image: radial-gradient(#fff 1.1px, transparent 1.2px);
   background-size: 14px 14px;

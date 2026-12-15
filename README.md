@@ -20,6 +20,7 @@
 - **Nachtragen und ändern mit der Maus.** Blöcke ziehen, verlängern, umhängen. Jede Änderung nimmt Strg+Z zurück.
 - **Ziele für den Tag.** Takt schlägt jeden Tag bis zu fünf Tickets vor, nach Priorität, Alter und Umfang. Du nimmst welche dazu oder streichst sie. Eine Uhrzeit hat kein Ziel.
 - **Pause heißt Pause.** Beginnt eine feste Zeit wie die Mittagspause, hält die Uhr von selbst an.
+- **Termine aus deinen Kalendern.** Ein Kalenderabo (`webcal://…`) bringt deine Termine in den Kalender, auch für die nächsten Wochen. Beginnt einer, hält die Uhr an.
 - **Kleine Anzeige am Bildschirm.** Ist das Fenster zu, zeigt eine schwebende Pille die laufende Zeit in der Farbe des Projekts.
 - **Eine Farbe je Projekt**, hell und dunkel nach der Einstellung von Windows.
 - **Liest nur.** Takt ändert in YouTrack nichts. Gestoppte Zeiten bleiben auf deinem PC, der API-Schlüssel liegt in der Anmeldeinformationsverwaltung von Windows.
@@ -73,6 +74,18 @@ Takt hat eine Seite: links die Uhr, die Ziele des Tages und die Tickets, rechts 
 
 Jede Änderung lässt sich mit Strg+Z zurücknehmen.
 
+## Termine
+
+Unter Einstellungen → Kalender lassen sich beliebig viele Kalender abonnieren. Gebraucht wird die Adresse zum Abonnieren, sie beginnt mit `webcal://` oder `https://`. Dein Kalenderprogramm zeigt sie beim Freigeben oder Veröffentlichen, oft als „iCal“ oder „ICS“.
+
+- **Im Kalender** ist ein Termin eine Karte mit Rand. Feste Zeiten sind schraffiert, gestoppte Zeit ist gefüllt. Gleichzeitige Termine stehen nebeneinander.
+- **Kommende Tage:** Mit einem Abo lässt sich bis zu ein Jahr vorausblättern. Oben steht, wie viel Arbeitszeit neben den Terminen frei bleibt.
+- **Die Uhr** hält an, wenn ein Termin beginnt. „Rückgängig“ lässt sie durchlaufen. Arbeit ohne Ticket läuft weiter: Wer „Daily“ stoppt, meint das Daily. Der Schalter „Uhr bei Terminen anhalten“ stellt das ab.
+- **Nicht dabei** sind ganztägige Einträge, abgesagte Termine und solche, die im Kalender als „frei“ stehen. Termine außerhalb der Arbeitszeit erscheinen, wenn du herauszoomst.
+- **Gelesen** werden die Kalender beim Start und so oft wie das Board, von Hand mit Strg+R. Ohne Netz bleiben die Termine vom letzten Mal. Geändert wird in ihnen nichts.
+
+Die Adresse eines privaten Kalenders ist wie ein Schlüssel: Wer sie kennt, kann ihn lesen. Takt schickt sie nur an den Rechner, auf dem der Kalender liegt, lädt `webcal://` immer verschlüsselt und zeigt in den Einstellungen nur den Namen dieses Rechners.
+
 ## Kleine Anzeige am Bildschirm
 
 Steht das Fenster von Takt nicht vorn, schwebt eine kleine Anzeige über den anderen Fenstern, zuerst unten links über der Taskleiste. Sie bleibt auch, wenn das Fenster geschlossen ist.
@@ -107,7 +120,7 @@ Für den Vorschlag bekommt jedes offene Ticket Punkte:
 | Termin | 100, wenn er überfällig ist oder bis übermorgen ansteht |
 | Spalte mit der Einstellung „Zuerst“ | 20 |
 
-Takt nimmt die Tickets mit den meisten Punkten, solange ihr Umfang in den Tag passt. Der Tag ist deine Arbeitszeit ohne feste Zeiten, abzüglich dessen, was heute schon gestoppt ist. Der Umfang eines Tickets ist seine Schätzung abzüglich der Zeit, die schon hineingeflossen ist: was in YouTrack erfasst oder in Takt gestoppt ist, je nachdem, was mehr ist. Fehlt die Schätzung, nimmt Takt eine Stunde an. Bei gleichen Punkten kommt das kleinere Ticket zuerst. Was nicht mehr passt, wird übersprungen. Das erste Ticket ist immer dabei, auch wenn es größer ist als der Tag.
+Takt nimmt die Tickets mit den meisten Punkten, solange ihr Umfang in den Tag passt. Der Tag ist deine Arbeitszeit ohne feste Zeiten und ohne Termine, die heute noch kommen, abzüglich dessen, was heute schon gestoppt ist. Der Umfang eines Tickets ist seine Schätzung abzüglich der Zeit, die schon hineingeflossen ist: was in YouTrack erfasst oder in Takt gestoppt ist, je nachdem, was mehr ist. Fehlt die Schätzung, nimmt Takt eine Stunde an. Bei gleichen Punkten kommt das kleinere Ticket zuerst. Was nicht mehr passt, wird übersprungen. Das erste Ticket ist immer dabei, auch wenn es größer ist als der Tag.
 
 ## Tastenkürzel
 
@@ -116,7 +129,7 @@ Takt nimmt die Tickets mit den meisten Punkten, solange ihr Umfang in den Tag pa
 | Strg+K | Suchen. Enter startet die Uhr |
 | P | Uhr anhalten oder weitermachen |
 | Strg+Z | Letzte Änderung zurücknehmen |
-| Strg+R, F5 | Board jetzt lesen |
+| Strg+R, F5 | Board und Kalender jetzt lesen |
 | Strg+, | Einstellungen |
 | D, W | Tages- und Wochenansicht |
 | Strg+Plus, Strg+Minus | Kalender in der Höhe vergrößern und verkleinern |
@@ -138,6 +151,7 @@ Unter `%APPDATA%\Takt`:
 | --- | --- |
 | `times.json` | Gestoppte Zeiten, ein Eintrag je Zeile. `times.sicherung.json` ist der letzte lesbare Stand davor |
 | `state.json` | Einstellungen samt Farben der Projekte, zuletzt gelesene Tickets, Ziele der letzten 90 Tage, als erledigt markierte Tickets |
+| `calendars.json` | Kalenderabos mit ihren Adressen und den zuletzt gelesenen Terminen |
 | `window.json` | Lage des Fensters |
 | `badge.json` | Platz der kleinen Anzeige am Bildschirm |
 
@@ -188,13 +202,13 @@ Ein Schlüssel steht nur in einem Fall in einer Datei: in einem Testlauf gegen e
 
 **Aufbau:**
 
-- `core/` enthält alles ohne Oberfläche: Ziele und Arbeitszeit (`goals.rs`, `workday.rs`, `day.rs`), Zeiterfassung (`track.rs`), YouTrack (`youtrack.rs`, `fields.rs`), die Update-Suche (`update.rs`) und Beispieldaten.
+- `core/` enthält alles ohne Oberfläche: Ziele und Arbeitszeit (`goals.rs`, `workday.rs`, `day.rs`), Zeiterfassung (`track.rs`), YouTrack (`youtrack.rs`, `fields.rs`), Kalenderabos (`calendar.rs`), die Update-Suche (`update.rs`) und Beispieldaten.
 - `src/` ist das Programm: Zustand und Abläufe (`store.rs`), Dateien und Schlüssel (`files.rs`), Windows (`system.rs`, `window.rs`), die kleine Anzeige am Bildschirm (`badge.rs`), Einrichten und Entfernen (`setup.rs`) und die Oberfläche in `src/ui`.
 - `setup/` ist `Takt-Setup.exe`: Es trägt das fertige Takt in sich, packt es aus und startet es mit `--einrichten`. Das Fenster des Setups ist also Takt selbst.
 - `assets/` enthält Stylesheet, Schrift, Symbol und `page.js`, das einzige JavaScript: Es reicht Tasten und Mausbewegungen weiter, die die Oberfläche sonst nicht erreichen.
 - `vendor/` enthält `WebView2Loader.dll` und drei kleine angepasste Pakete, mit denen der Bau ohne Visual Studio gelingt. Die Gründe stehen in den Dateien selbst.
 
-**Veröffentlichen:** Fassung in `Cargo.toml` hochzählen, den Abschnitt in `CHANGELOG.md` schreiben, dann ein Tag wie `v2.4.0` hochladen. `.github/workflows/release.yml` baut daraus Setup und ZIP-Datei und legt das Release an. Erst damit finden ältere Fassungen das Update.
+**Veröffentlichen:** Fassung in `Cargo.toml` hochzählen, den Abschnitt in `CHANGELOG.md` schreiben, dann ein Tag wie `v2.5.0` hochladen. `.github/workflows/release.yml` baut daraus Setup und ZIP-Datei und legt das Release an. Erst damit finden ältere Fassungen das Update.
 
 ## Lizenz
 

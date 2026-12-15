@@ -1,5 +1,6 @@
 //! Alles an Takt, was keine Oberfläche braucht.
 
+pub mod calendar;
 pub mod day;
 pub mod demo;
 pub mod fields;

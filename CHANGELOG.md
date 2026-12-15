@@ -2,6 +2,13 @@
 
 Der Abschnitt einer Fassung ist zugleich der Text ihres Release auf GitHub und steht in Takt unter Einstellungen → Updates.
 
+## 2.5.0
+
+- **Kalenderabos.** Unter Einstellungen → Kalender lassen sich Kalender mit einer Adresse wie `webcal://…` abonnieren. Ihre Termine stehen als Karten mit Rand im Kalender und sehen damit anders aus als feste Zeiten.
+- **Blättern in die Zukunft.** Mit einem Abo zeigt Takt auch kommende Tage und Wochen: welche Termine anstehen und wie viel Arbeitszeit daneben frei bleibt.
+- **Termine halten die Uhr an.** Beginnt einer, endet die Arbeit am laufenden Ticket dort, wie bei einer festen Zeit. „Rückgängig“ lässt sie durchlaufen, und in den Einstellungen gibt es einen Schalter dafür.
+- Beim Vorschlagen der Ziele rechnet Takt ab, was heute noch an Terminen kommt.
+
 ## 2.4.0
 
 - **Mehr Luft.** Uhr, Ziele, Listen, Kalender, Ticketfenster, Suche und Einstellungen haben größere Abstände. Einträge im Kalender stehen weiter auseinander.

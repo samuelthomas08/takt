@@ -8,13 +8,15 @@ use chrono::NaiveDate;
 use dioxus::html::geometry::PixelsVector2D;
 use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
+use takt_core::calendar::{self, Event};
 use takt_core::time::{ceil_to, clock, duration, floor_to, moment_of, round_to, short_duration};
 use takt_core::track::Block;
 use takt_core::types::Minute;
 use takt_core::workday::{Interval, fixed_slots, is_workday};
 
-use super::{swallow_click, take_stray_click};
-use crate::store::{self, LOG, NOW, PANEL, Panel, Pick, Pop, PopSide, SELECTED, STATE, Selected, ZOOM};
+use super::parts::Icon;
+use super::{icons, swallow_click, take_stray_click};
+use crate::store::{self, CALENDARS, LOG, NOW, PANEL, Panel, Pick, Pop, PopSide, SELECTED, STATE, Selected, ZOOM};
 
 /// Gestoppte Zeit rastet auf fünf Minuten.
 const STEP: Minute = 5;
@@ -212,6 +214,55 @@ fn Fixed(title: String, span: Interval, week: bool) -> Element {
     }
 }
 
+/// Ein Termin aus einem Kalenderabo: eine Karte mit Rand, weder schraffiert wie eine feste Zeit noch gefüllt wie
+/// gestoppte Zeit. Auch er liegt hinter den Blöcken.
+#[component]
+fn Meeting(
+    event: Event,
+    /// Welche Spur von wie vielen, wenn sich Termine überschneiden
+    lane: (usize, usize),
+    week: bool,
+    scale: Scale,
+    /// Findet er gerade statt?
+    on: bool,
+) -> Element {
+    let span = event.span();
+    let tall = scale.len(span.len()) - 4.0;
+    let one_line = tall < 46.0;
+    let (lane, of) = lane;
+    let times = format!("{}–{}", clock(span.start), clock(span.end));
+    let inset = if week { 6 } else { 0 };
+    let gap = if of > 1 { 4 } else { 0 };
+    rsx! {
+        div {
+            class: "meeting at tall @container absolute flex gap-2 overflow-hidden text-[13px] leading-[18px]",
+            class: if on { "meeting-on" },
+            class: if tall < 24.0 { "rounded-md" } else { "rounded-[14px]" },
+            class: if week { "px-2.5" } else { "px-4" },
+            class: if one_line { "items-center" } else { "items-start py-2.5" },
+            style: "--from: {span.start}; --len: {span.len()}; --seam: 2px; --least: 4px; left: calc({inset}px + {lane} * (100% - {2 * inset}px) / {of}); width: calc((100% - {2 * inset}px) / {of} - {gap}px)",
+            "data-event": "{event.date}",
+            title: "{event.title}, {times}",
+            if tall >= 14.0 {
+                Icon { shape: icons::CALENDAR_DAYS, class: if one_line { "hidden size-3.5 shrink-0 text-soft @[88px]:block" } else { "mt-0.5 hidden size-3.5 shrink-0 text-soft @[88px]:block" } }
+                div { class: "min-w-0 flex-1",
+                    p { class: "font-medium", class: if one_line || !week { "truncate" } else { "line-clamp-2 break-words hyphens-auto" }, "{event.title}" }
+                    if week && tall >= 62.0 {
+                        p { class: "hidden truncate text-soft tabular-nums @[88px]:block", "{times}" }
+                    }
+                }
+                if !week {
+                    span { class: "hidden shrink-0 text-soft tabular-nums @md:inline", "{duration(span.len())}" }
+                    span { class: "ml-1.5 hidden shrink-0 text-soft tabular-nums @3xs:inline", "{times}" }
+                }
+            }
+        }
+    }
+}
+
+/// So weit wächst das Blatt über die Arbeitszeit hinaus, um einen Termin ganz zu zeigen, der in sie hineinreicht.
+const MEETING_ROOM: Minute = 2 * 60;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Move,
@@ -338,6 +389,11 @@ pub fn Record(dates: Vec<NaiveDate>, week: bool) -> Element {
     let today = dates.contains(&now.date);
     let start = blocks.iter().map(|block| block.start).fold(settings.work_start, Minute::min);
     let end = blocks.iter().map(|block| block.end).fold(settings.work_end, Minute::max);
+    let events: Vec<_> = dates.iter().map(|date| calendar::on(&CALENDARS.read(), *date)).collect();
+    // Ein Termin am Abend vergrößert das Blatt nicht. Er erscheint, wenn man herauszoomt.
+    let inside = || events.iter().flatten().filter(|event| event.start < settings.work_end && event.end > settings.work_start);
+    let start = inside().map(|event| event.start.max(settings.work_start - MEETING_ROOM)).fold(start, Minute::min).max(0);
+    let end = inside().map(|event| event.end.min(settings.work_end + MEETING_ROOM)).fold(end, Minute::max).min(DAY);
     let (zoom, end) = (ZOOM(), if today { end.max(now.minute) } else { end });
     let scale = Scale::new(start, end, height(), zoom);
     let floor = Scale::floor(start, end, height());
@@ -405,7 +461,7 @@ pub fn Record(dates: Vec<NaiveDate>, week: bool) -> Element {
     rsx! {
         Sheet { scale, zoom, height, sheet, now: shows_today.then_some(now.minute), shows: "gemacht {dates.first():?} {week}",
             div { class: "grid flex-1 pr-7 pl-[92px]", style: "grid-template-columns: repeat({dates.len()}, minmax(0, 1fr))",
-                for date in dates.iter().copied() {
+                for (date, events) in dates.iter().copied().zip(events.clone()) {
                     div { key: "{date}", class: "relative", class: if week { "border-l border-line px-1.5" },
                         if is_workday(date, settings) {
                             // Nur Hintergrund: Gestoppt wird auch in der Pause.
@@ -413,6 +469,16 @@ pub fn Record(dates: Vec<NaiveDate>, week: bool) -> Element {
                                 for slot in fixed_slots(date, settings) {
                                     Fixed { key: "{slot.id}{slot.start}", title: slot.title.clone(), span: Interval::new(slot.start, slot.end), week }
                                 }
+                            }
+                        }
+                        for (event, lane) in events.iter().zip(calendar::lanes(&events)) {
+                            Meeting {
+                                key: "{event.start}{event.end}{event.title}",
+                                event: event.clone(),
+                                lane,
+                                week,
+                                scale,
+                                on: date == now.date && event.start <= now.minute && now.minute < event.end,
                             }
                         }
                         // Freie Zeit, die schon vergangen ist: Hier lässt sich etwas nachtragen.

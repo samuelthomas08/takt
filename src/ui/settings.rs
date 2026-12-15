@@ -1,21 +1,24 @@
 //! Die Einstellungen: Arbeitszeit, Umgang mit Tickets und die Verbindung zu YouTrack.
 
 use dioxus::prelude::*;
+use takt_core::calendar;
 use takt_core::fields::role_of;
 use takt_core::time::{clock, parse_clock};
 use takt_core::types::{ColumnRole, FixedBlock, HUES, Minute, Settings, project_of};
 use takt_core::update::{self, LineKind};
+use takt_core::view::ago_label;
 use takt_core::youtrack::Board;
 
 use super::icons;
 use super::parts::{Button, INPUT, Icon, Segmented, Switch, Variant, merge};
 use super::{HUE_NAMES, hue_class};
-use crate::store::{self, Mode, STATE, SYNC, Tab, UPDATE, Update};
+use crate::store::{self, CALENDARS, Mode, NOW, STATE, SUBSCRIBING, SYNC, Tab, UPDATE, Update};
 use crate::system;
 
 const DAYS: [&str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
-const TABS: [(Tab, &str, &str); 4] = [
+const TABS: [(Tab, &str, &str); 5] = [
     (Tab::Time, "Arbeitszeit", icons::CALENDAR_CLOCK),
+    (Tab::Calendars, "Kalender", icons::CALENDAR_DAYS),
     (Tab::Tickets, "Tickets", icons::LIST_CHECKS),
     (Tab::Youtrack, "YouTrack", icons::PLUG),
     (Tab::Update, "Updates", icons::DOWNLOAD),
@@ -94,6 +97,9 @@ pub fn SettingsDialog(tab: Tab) -> Element {
                     match tab() {
                         Tab::Time => rsx! {
                             TimeTab { draft }
+                        },
+                        Tab::Calendars => rsx! {
+                            CalendarsTab { draft }
                         },
                         Tab::Tickets => rsx! {
                             TicketsTab { draft }
@@ -292,6 +298,117 @@ fn TimeTab(draft: Signal<Settings>) -> Element {
                 }
             }
         }
+    }
+}
+
+/// Kalenderabos. Aufnehmen und Entfernen gilt sofort, denn jedes Abo wird dabei gleich gelesen.
+#[component]
+fn CalendarsTab(draft: Signal<Settings>) -> Element {
+    let demo = SYNC.read().mode == Mode::Demo;
+    let (calendars, subscribing) = (CALENDARS.read(), SUBSCRIBING.read());
+    let today = NOW().date;
+    // Beim Entfernen ist die Adresse weg, und viele stehen nirgends sonst. Deshalb fragt der Knopf einmal nach.
+    let mut asking = use_signal(String::new);
+    use_hook(|| {
+        if !SUBSCRIBING.peek().busy && !SUBSCRIBING.peek().problem.is_empty() {
+            SUBSCRIBING.write().problem.clear();
+        }
+    });
+    rsx! {
+        Group { title: "Kalenderabos", hint: "Takt zeigt die Termine im Kalender, auch an den Tagen, die noch kommen. Ganztägige Einträge und Termine, die als „frei“ gelten, lässt es weg. In deinen Kalendern ändert Takt nichts.",
+            if demo {
+                p { class: "text-sm text-pretty text-soft", "Du siehst gerade Beispieltermine. Verbinde Takt mit deinem Board, dann kannst du hier eigene Kalender abonnieren." }
+            } else {
+                ul { class: "space-y-3 not-empty:mb-4",
+                    for calendar in calendars.iter().cloned() {
+                        li { key: "{calendar.id}", class: "rounded-2xl border border-line py-3 pr-3 pl-4", "data-calendar": "{calendar.name}",
+                            div { class: "flex items-center gap-3",
+                                Icon { shape: icons::CALENDAR_DAYS, class: "size-[18px] shrink-0 text-soft", stroke: 1.9 }
+                                div { class: "min-w-0 flex-1",
+                                    p { class: "truncate text-sm font-medium", "{calendar.name}" }
+                                    // Die ganze Adresse steht hier nicht: Wer sie kennt, kann den Kalender lesen.
+                                    p { class: "truncate text-[13px] text-soft tabular-nums",
+                                        "{calendar::host(&calendar.address)}, {upcoming(&calendar, today)}"
+                                        if let Some(minutes) = calendar.last_read.map(|at| (system::now().timestamp_millis() - at) / 60_000) {
+                                            ", gelesen {ago_label(minutes)}"
+                                        }
+                                    }
+                                }
+                                if asking() == calendar.id {
+                                    Button {
+                                        variant: Variant::Ghost,
+                                        class: "text-signal-ink",
+                                        onclick: {
+                                            let id = calendar.id.clone();
+                                            move |_| store::unsubscribe(&id)
+                                        },
+                                        "Ja, entfernen"
+                                    }
+                                } else {
+                                    button {
+                                        r#type: "button",
+                                        aria_label: "{calendar.name} entfernen",
+                                        class: "grid size-9 shrink-0 place-items-center rounded-lg text-soft hover:bg-signal-tint hover:text-signal-ink",
+                                        onclick: {
+                                            let id = calendar.id.clone();
+                                            move |_| asking.set(id.clone())
+                                        },
+                                        Icon { shape: icons::TRASH, class: "size-[18px]", stroke: 1.9 }
+                                    }
+                                }
+                            }
+                            if !calendar.problem.is_empty() {
+                                p { role: "alert", class: "mt-2 pr-1 text-[13px] text-pretty text-signal-ink", "{calendar.problem} Du siehst die Termine vom letzten Mal." }
+                            }
+                        }
+                    }
+                }
+                div { class: "flex gap-2",
+                    input {
+                        aria_label: "Adresse des Kalenders",
+                        class: merge(INPUT, "min-w-0 flex-1"),
+                        autocomplete: "off",
+                        spellcheck: "false",
+                        placeholder: "webcal://example.com/kalender.ics",
+                        value: "{subscribing.address}",
+                        oninput: move |event| SUBSCRIBING.write().address = event.value(),
+                        onkeydown: move |event| {
+                            if event.key() == Key::Enter {
+                                store::subscribe();
+                            }
+                        },
+                    }
+                    Button { disabled: subscribing.busy || subscribing.address.trim().is_empty(), onclick: move |_| store::subscribe(),
+                        if subscribing.busy {
+                            Icon { shape: icons::LOADER, class: "size-4 animate-spin" }
+                            "Wird gelesen"
+                        } else {
+                            Icon { shape: icons::PLUS, class: "size-4" }
+                            "Abonnieren"
+                        }
+                    }
+                }
+                if !subscribing.problem.is_empty() {
+                    p { role: "alert", class: "mt-2 text-sm text-pretty text-signal-ink", "{subscribing.problem}" }
+                }
+                p { class: "mt-2.5 max-w-[58ch] text-[13px] text-pretty text-soft", "Die Adresse steht in deinem Kalenderprogramm beim Freigeben oder Veröffentlichen, oft als „iCal“ oder „ICS“." }
+            }
+        }
+
+        Group { title: "Wenn ein Termin beginnt", hint: "Takt hält die Uhr des laufenden Tickets an. Danach machst du selbst weiter, mit P oder dem Knopf in der Karte.",
+            label { class: "flex items-center justify-between gap-4",
+                span { class: "text-sm", "Uhr bei Terminen anhalten" }
+                Switch { label: "Uhr bei Terminen anhalten", checked: draft.read().pause_at_events, onchange: move |on| draft.write().pause_at_events = on }
+            }
+        }
+    }
+}
+
+fn upcoming(calendar: &calendar::Calendar, today: chrono::NaiveDate) -> String {
+    match calendar.events.iter().filter(|event| event.date >= today).count() {
+        0 => "keine kommenden Termine".into(),
+        1 => "1 kommender Termin".into(),
+        count => format!("{count} kommende Termine"),
     }
 }
 

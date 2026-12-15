@@ -9,14 +9,15 @@ use chrono::{DateTime, Local, NaiveDate, TimeDelta, TimeZone, Timelike};
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
+use takt_core::calendar::{self, Calendar, Event, Feed};
 use takt_core::demo;
 use takt_core::goals::{self, is_open, is_reached};
 use takt_core::time::{clock, duration, moment_of};
 use takt_core::track::{TimeLog, Work};
-use takt_core::types::{Adjust, Clock, Column, Goal, Minute, Moment, PlanState, Settings};
+use takt_core::types::{Adjust, Clock, Column, FixedBlock, Goal, Minute, Moment, PlanState, Settings};
 use takt_core::update::{self, Release};
 use takt_core::view::{stopwatch, tracked};
-use takt_core::workday::{Interval, capacity, is_workday};
+use takt_core::workday::{Interval, capacity_beside, is_workday};
 use takt_core::youtrack::{Board, Client, Problem, ProblemKind, Snapshot};
 
 use crate::{badge, files, setup, system};
@@ -60,6 +61,7 @@ pub struct View {
 pub enum Tab {
     #[default]
     Time,
+    Calendars,
     Tickets,
     Youtrack,
     Update,
@@ -121,6 +123,14 @@ pub struct Cut {
     before: TimeLog,
 }
 
+/// Das Feld für ein neues Kalenderabo und was daraus wurde
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Subscribing {
+    pub address: String,
+    pub busy: bool,
+    pub problem: String,
+}
+
 pub fn moment() -> Moment {
     moment_of(system::now())
 }
@@ -148,6 +158,8 @@ pub static PANEL: GlobalSignal<Option<Panel>> = Signal::global(|| None);
 pub static TOAST: GlobalSignal<Option<Toast>> = Signal::global(|| None);
 pub static CUT: GlobalSignal<Option<Cut>> = Signal::global(|| None);
 pub static UPDATE: GlobalSignal<Update> = Signal::global(Update::default);
+pub static CALENDARS: GlobalSignal<Vec<Calendar>> = Signal::global(Vec::new);
+pub static SUBSCRIBING: GlobalSignal<Subscribing> = Signal::global(Subscribing::default);
 
 /// Was vor einer Änderung galt
 struct Past {
@@ -164,8 +176,11 @@ thread_local! {
     /// Wann zuletzt nach einem Update gesucht wurde
     static LAST_UPDATE_CHECK: Cell<Option<DateTime<Local>>> = const { Cell::new(None) };
     static SAVED: RefCell<String> = const { RefCell::new(String::new()) };
-    /// Für welche feste Zeit die Uhr heute schon angehalten wurde: Tag und Beginn
-    static HELD: Cell<Option<(NaiveDate, Minute)>> = const { Cell::new(None) };
+    /// Für welche festen Zeiten und Termine die Uhr schon angehalten wurde: Tag und Beginn
+    static HELD: RefCell<Vec<(NaiveDate, Minute)>> = const { RefCell::new(Vec::new()) };
+    /// Wann zuletzt die Kalenderabos gelesen wurden, und ob das gerade geschieht
+    static LAST_CALENDARS: Cell<Option<DateTime<Local>>> = const { Cell::new(None) };
+    static READING_CALENDARS: Cell<bool> = const { Cell::new(false) };
     /// Der Tag, dessen Ziele aus einem alten Stand des Boards entstanden sind, weil es sich nicht lesen ließ.
     /// Solange niemand etwas daran getan hat, schlägt Takt nach dem ersten gelungenen Lesen noch einmal vor.
     static STALE: Cell<Option<NaiveDate>> = const { Cell::new(None) };
@@ -333,9 +348,12 @@ pub fn reopen(id: &str) {
     act(format!("{id} wieder offen"), |state, _| state.reopen(id));
 }
 
-/// Wie viel vom Tag noch zu füllen ist: die Arbeitszeit ohne feste Zeiten und ohne das, was heute schon gestoppt ist.
+/// Wie viel vom Tag noch zu füllen ist: die Arbeitszeit ohne feste Zeiten, ohne die Termine, die noch kommen, und ohne
+/// das, was heute schon gestoppt ist.
 fn day_budget(settings: &Settings, log: &TimeLog, now: Moment) -> Minute {
-    capacity(now.date, settings) - tracked(&log.blocks(&[now.date], now))
+    let mut events = events_on(now.date);
+    events.retain(|event| event.start >= now.minute);
+    capacity_beside(now.date, settings, &events) - tracked(&log.blocks(&[now.date], now))
 }
 
 /// Was Takt für heute vorschlägt. `keep` bleibt, wie es ist, und steht vorn.
@@ -470,22 +488,31 @@ pub fn pause() {
     }
 }
 
-/// Beginnt eine feste Zeit wie die Pause, endet die Arbeit am Ticket dort. Das geschieht je fester Zeit nur einmal:
-/// Wer es zurücknimmt, will durcharbeiten.
+/// Beginnt eine feste Zeit wie die Pause oder ein Termin, endet die Arbeit am Ticket dort. Das geschieht je Beginn nur
+/// einmal: Wer es zurücknimmt, will durcharbeiten.
 fn pause_for_fixed(time: DateTime<Local>) {
-    let (on, fixed) = {
-        let state = STATE.peek();
-        (state.settings.pause_at_fixed, state.settings.fixed.clone())
-    };
-    // An freien Tagen gibt es keine festen Zeiten, der Kalender zeigt dort auch keine.
-    if !on || !is_workday(time.date_naive(), &STATE.peek().settings) {
+    if LOG.peek().running().is_none() {
         return;
     }
+    let today = time.date_naive();
+    let mut fixed = Vec::new();
+    {
+        let settings = &STATE.peek().settings;
+        // An freien Tagen gibt es keine festen Zeiten, der Kalender zeigt dort auch keine. Termine gelten immer.
+        if settings.pause_at_fixed && is_workday(today, settings) {
+            fixed.extend(settings.fixed.iter().cloned());
+        }
+        if settings.pause_at_events {
+            let block = |Event { start, end, title, .. }| FixedBlock { id: String::new(), title, days: (1..=7).collect(), start, end };
+            fixed.extend(events_on(today).into_iter().map(block));
+        }
+    }
+    HELD.with_borrow(|held| fixed.retain(|block| !held.contains(&(today, block.start))));
     let Some(block) = LOG.peek().fixed_begun(&fixed, time).cloned() else { return };
-    let mark = Some((time.date_naive(), block.start));
-    if HELD.replace(mark) == mark {
-        return;
-    }
+    HELD.with_borrow_mut(|held| {
+        held.retain(|(date, _)| *date == today);
+        held.push((today, block.start));
+    });
     let label = LOG.peek().running().map(|running| running.work.label().to_string()).unwrap_or_default();
     if track(|log, _| {
         log.pause_for_fixed(&fixed, time);
@@ -568,6 +595,112 @@ fn check_alive(time: DateTime<Local>) {
         *CUT.write() = Some(Cut { work: running.work, at: alive.max(running.since), before });
         save_log();
     }
+}
+
+// ── Kalenderabos ────────────────────────────────────────────────────────────
+
+/// Die Termine eines Tages aus allen Abos
+pub fn events_on(date: NaiveDate) -> Vec<Event> {
+    calendar::on(&CALENDARS.peek(), date)
+}
+
+/// Die Beispieltermine gehören nicht auf die Platte.
+fn save_calendars() {
+    if SYNC.peek().mode != Mode::Demo {
+        files::save_calendars(&CALENDARS.peek());
+    }
+}
+
+async fn fetch(address: String) -> Result<Feed, Problem> {
+    let today = moment().date;
+    let work = tokio::task::spawn_blocking(move || calendar::fetch(&address, today));
+    work.await.unwrap_or_else(|_| Err(Problem::new(ProblemKind::Other, "Das Lesen wurde abgebrochen.")))
+}
+
+/// Liest alle Abos neu. Klappt es bei einem nicht, bleiben seine Termine vom letzten Mal.
+pub fn read_calendars() {
+    if SYNC.peek().mode != Mode::Live || CALENDARS.peek().is_empty() || READING_CALENDARS.replace(true) {
+        return;
+    }
+    LAST_CALENDARS.set(Some(system::now()));
+    let list: Vec<_> = CALENDARS.peek().iter().map(|calendar| (calendar.id.clone(), calendar.address.clone())).collect();
+    spawn_forever(async move {
+        for (id, address) in list {
+            let result = fetch(address).await;
+            // Inzwischen kann das Abo entfernt sein.
+            let Some(at) = CALENDARS.peek().iter().position(|calendar| calendar.id == id) else { continue };
+            let mut calendar = CALENDARS.peek()[at].clone();
+            match result {
+                Ok(feed) => {
+                    calendar.events = feed.events;
+                    calendar.last_read = Some(system::now().timestamp_millis());
+                    calendar.problem.clear();
+                }
+                Err(problem) => {
+                    // Fehlendes Netz geht vorbei. Alles andere sagt Takt einmal, sonst fehlen Termine, ohne dass es auffällt.
+                    if problem.kind != ProblemKind::Offline && calendar.problem.is_empty() {
+                        toast(format!("Der Kalender „{}“ ließ sich nicht lesen", calendar.name), false);
+                    }
+                    calendar.problem = problem.detail;
+                }
+            }
+            CALENDARS.write()[at] = calendar;
+        }
+        save_calendars();
+        READING_CALENDARS.set(false);
+    });
+}
+
+/// Nimmt die Adresse aus dem Feld in den Einstellungen als neues Abo auf, sobald sie sich lesen lässt.
+pub fn subscribe() {
+    if SUBSCRIBING.peek().busy || SYNC.peek().mode != Mode::Live {
+        return;
+    }
+    let typed = SUBSCRIBING.peek().address.clone();
+    let address = calendar::address(&typed).and_then(|address| {
+        let known = CALENDARS.peek().iter().any(|calendar| calendar.address == address);
+        if known { Err(Problem::new(ProblemKind::Other, "Diesen Kalender hast du schon abonniert.")) } else { Ok(address) }
+    });
+    let address = match address {
+        Ok(address) => address,
+        Err(problem) => return SUBSCRIBING.write().problem = problem.detail,
+    };
+    *SUBSCRIBING.write() = Subscribing { address: typed, busy: true, problem: String::new() };
+    spawn_forever(async move {
+        match fetch(address.clone()).await {
+            Ok(feed) => {
+                let now = system::now().timestamp_millis();
+                let name = feed.name.clone();
+                CALENDARS.write().push(Calendar {
+                    id: format!("kalender-{now}"),
+                    name: feed.name,
+                    address,
+                    events: feed.events,
+                    last_read: Some(now),
+                    problem: String::new(),
+                });
+                save_calendars();
+                *SUBSCRIBING.write() = Subscribing::default();
+                toast(format!("Kalender „{name}“ abonniert"), false);
+            }
+            Err(problem) => {
+                let mut subscribing = SUBSCRIBING.write();
+                subscribing.busy = false;
+                subscribing.problem = problem.detail;
+            }
+        }
+    });
+}
+
+pub fn unsubscribe(id: &str) {
+    CALENDARS.write().retain(|calendar| calendar.id != id);
+    save_calendars();
+}
+
+/// Liest das Board und die Kalender neu.
+pub fn refresh() {
+    scan();
+    read_calendars();
 }
 
 // ── YouTrack lesen ──────────────────────────────────────────────────────────
@@ -696,6 +829,7 @@ async fn try_connect(address: &str, typed_key: &str) -> Result<(), Problem> {
     }
     SYNC.write().mode = Mode::Live;
     apply(snapshot);
+    read_calendars();
     reset_view();
     toast(format!("Verbunden mit {}", SYNC.peek().board_name), false);
     Ok(())
@@ -789,6 +923,7 @@ pub fn leave() {
 pub fn start_demo() {
     let time = system::now();
     reset_state(demo::tickets(time.date_naive()));
+    *CALENDARS.write() = vec![demo::calendar(time.date_naive())];
     *LOG.write() = demo::log(time, &STATE.peek().settings);
     *CUT.write() = None;
     *SYNC.write() = Sync { mode: Mode::Demo, columns: demo::columns(), board_name: "Beispiel".into(), ..Sync::default() };
@@ -908,7 +1043,9 @@ pub fn apply_update() {
 
 // ── Start, Uhr und Speichern ────────────────────────────────────────────────
 
+/// Liest die gestoppten Zeiten und die Termine, auch beim Verlassen der Beispiele.
 fn load_log() {
+    *CALENDARS.write() = files::load_calendars();
     *LOG.write() = files::load_times();
     *CUT.write() = None;
     // Lief die Uhr beim letzten Mal noch, endet sie dort, wo Takt zuletzt lebte.
@@ -943,6 +1080,7 @@ pub fn boot() {
 
     if saved.mode == Mode::Demo && same_day {
         // Am selben Tag bleiben die Beispiele so, wie man sie verlassen hat. Nur die Uhr dazu entsteht neu.
+        *CALENDARS.write() = vec![demo::calendar(now.date)];
         *LOG.write() = demo::log(time, &STATE.peek().settings);
         ensure_goals();
     } else if saved.mode == Mode::Demo {
@@ -968,7 +1106,7 @@ pub fn boot() {
     }
     // Beim Öffnen immer frisch lesen; die Uhr übernimmt danach die regelmäßigen Abgleiche. Aus dem, was dabei
     // herauskommt, entstehen die Ziele für heute, falls es noch keine gibt.
-    scan();
+    refresh();
     // Ein früher geladenes Setup hat seine Arbeit getan.
     let _ = std::fs::remove_dir_all(update_folder());
     check_update(false);
@@ -994,7 +1132,7 @@ fn turn_day(now: Moment) {
     *NOW.write() = now;
     if SYNC.peek().mode == Mode::Live {
         // Läuft schon ein Lesen, sorgt das für die Ziele.
-        scan();
+        refresh();
     } else {
         // Die Beispiele haben kein Board zum Lesen.
         ensure_goals();
@@ -1030,6 +1168,11 @@ fn tick() {
     let due = LAST_ATTEMPT.get().is_none_or(|last| time - last >= TimeDelta::minutes(i64::from(minutes)));
     if minutes > 0 && !waiting && due {
         scan();
+    }
+    // Die Kalender kommen von woanders und warten deshalb nicht auf YouTrack.
+    let every = i64::from(STATE.peek().settings.refresh_minutes);
+    if every > 0 && LAST_CALENDARS.get().is_none_or(|last| time - last >= TimeDelta::minutes(every)) {
+        read_calendars();
     }
 }
 

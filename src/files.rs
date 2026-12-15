@@ -9,6 +9,7 @@ use chrono::{DateTime, Local, NaiveDate};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use takt_core::calendar::Calendar;
 use takt_core::track::{Entry, Running, TimeLog};
 use takt_core::types::{Adjust, Column, Settings, Ticket};
 use takt_core::youtrack::Board;
@@ -144,6 +145,21 @@ pub fn save_alive(time: DateTime<Local>) {
 pub fn load_alive() -> Option<DateTime<Local>> {
     let text = fs::read_to_string(file(ALIVE)).ok()?;
     Some(DateTime::parse_from_rfc3339(text.trim()).ok()?.with_timezone(&Local))
+}
+
+// ── Kalenderabos ────────────────────────────────────────────────────────────
+
+/// Die Abos samt ihren Adressen und den zuletzt gelesenen Terminen. So stehen die Termine auch ohne Netz gleich da.
+const CALENDARS: &str = "calendars.json";
+
+pub fn load_calendars() -> Vec<Calendar> {
+    read(CALENDARS).unwrap_or_default()
+}
+
+pub fn save_calendars(calendars: &[Calendar]) {
+    if let Ok(text) = serde_json::to_string(calendars) {
+        let _ = write(CALENDARS, &text);
+    }
 }
 
 // ── Fenster ─────────────────────────────────────────────────────────────────

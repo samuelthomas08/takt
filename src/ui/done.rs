@@ -2,6 +2,7 @@
 
 use chrono::{DateTime, Local, NaiveDate};
 use dioxus::prelude::*;
+use takt_core::calendar::{self, Event};
 use takt_core::fields::ticket_role;
 use takt_core::goals::{is_closed, is_open, is_reached, sort_tickets};
 use takt_core::time::{clock, duration, moment_of, relative_day, short_duration, weekday_short};
@@ -11,7 +12,7 @@ use takt_core::view::{countdown, due_label, stopwatch, tracked, week_number};
 
 use super::parts::{Button, Icon, Priority, Rolling, Variant};
 use super::{SHOWN, icons};
-use crate::store::{self, CUT, LOG, NOW, Panel, Pick, Pop, PopSide, SELECTED, STATE, SYNC, Selected, Span, TIME, VIEW};
+use crate::store::{self, CALENDARS, CUT, LOG, NOW, Panel, Pick, Pop, PopSide, SELECTED, STATE, SYNC, Selected, Span, TIME, VIEW};
 use crate::system;
 
 pub fn upper(text: &str) -> String {
@@ -328,6 +329,12 @@ fn Totals() -> Element {
         Some(first) => upper(&relative_day(*first, now.date)),
         None => String::new(),
     };
+    if dates.first().is_some_and(|first| *first > now.date) {
+        let events = dates.iter().flat_map(|date| calendar::on(&CALENDARS.read(), *date)).collect();
+        return rsx! {
+            Upcoming { heading, events, week }
+        };
+    }
     rsx! {
         section { class: "mt-10",
             div { class: HEAD,
@@ -342,6 +349,33 @@ fn Totals() -> Element {
             ul { class: "space-y-1",
                 for total in works {
                     TotalRow { key: "{total.work.ticket}:{total.work.title}", days: if week { days_of(&total.work) } else { String::new() }, total, week }
+                }
+            }
+        }
+    }
+}
+
+/// An Tagen, die noch kommen, ist nichts gestoppt. Dort steht, welche Termine anstehen.
+#[component]
+fn Upcoming(heading: String, events: Vec<Event>, week: bool) -> Element {
+    rsx! {
+        section { class: "mt-10", aria_label: "Termine",
+            div { class: HEAD,
+                h2 { class: "text-sm font-semibold", "{heading}" }
+                span { class: "text-[13px] text-soft tabular-nums", if events.len() == 1 { "1 Termin" } else { "{events.len()} Termine" } }
+            }
+            if events.is_empty() {
+                p { class: "px-2 text-[13px] text-pretty text-soft", "In deinen Kalendern steht dafür nichts." }
+            }
+            ul { class: "space-y-1",
+                for event in events {
+                    li { key: "{event.date}{event.start}{event.end}{event.title}", class: "rise grid grid-cols-[48px_minmax(0,1fr)] gap-x-2.5 px-2 py-2.5",
+                        span { class: "text-sm leading-5 font-medium tabular-nums", if week { "{weekday_short(event.date)}" } else { "{clock(event.start)}" } }
+                        span { class: "truncate text-sm leading-5 font-medium", "{event.title}" }
+                        span { class: "col-start-2 mt-1 text-[13px] leading-5 text-soft tabular-nums",
+                            if week { "{clock(event.start)}–{clock(event.end)}" } else { "{duration(event.span().len())}" }
+                        }
+                    }
                 }
             }
         }

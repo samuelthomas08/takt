@@ -7,9 +7,10 @@ use chrono::{DateTime, Local, NaiveDate};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use ureq::config::RedirectAuthHeaders;
+use ureq::config::{ConfigBuilder, RedirectAuthHeaders};
 use ureq::http::Uri;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use ureq::typestate::AgentScope;
 use ureq::{Agent, ResponseExt};
 
 use crate::fields::{DUE, ESTIMATE, PRIORITY, SPENT, same_name};
@@ -113,6 +114,20 @@ pub struct Snapshot {
 
 // ── Anfragen ────────────────────────────────────────────────────────────────
 
+/// Wie Takt einen Rechner fragt, egal ob YouTrack oder einen Kalender
+pub(crate) fn config(host: &str) -> ConfigBuilder<AgentScope> {
+    let config = Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(TIMEOUT))
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .user_agent("Takt")
+        // Der Zertifikatsspeicher von Windows kennt auch die Zertifikate der Firma.
+        .tls_config(TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build());
+    // Rechner im eigenen Netz wie „youtrack“ sind nie über den Proxy zu erreichen.
+    let host = host.split(':').next().unwrap_or_default();
+    if !host.contains('.') || host.parse::<std::net::Ipv4Addr>().is_ok() { config.proxy(None) } else { config }
+}
+
 pub struct Client {
     board: Board,
     agent: Agent,
@@ -129,20 +144,7 @@ impl Client {
         if !key.chars().all(|c| c.is_ascii_graphic()) {
             return Err(Problem::new(ProblemKind::Key, "So sieht kein API-Schlüssel aus. Er beginnt meist mit „perm:“."));
         }
-        let mut config = Agent::config_builder()
-            .http_status_as_error(false)
-            .redirect_auth_headers(RedirectAuthHeaders::SameHost)
-            .timeout_global(Some(TIMEOUT))
-            .timeout_connect(Some(Duration::from_secs(15)))
-            .user_agent("Takt")
-            .accept("application/json")
-            // Der Zertifikatsspeicher von Windows kennt auch die Zertifikate der Firma.
-            .tls_config(TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build());
-        // Rechner im eigenen Netz wie „youtrack“ sind nie über den Proxy zu erreichen.
-        let host = board.host().split(':').next().unwrap_or_default();
-        if !host.contains('.') || host.parse::<std::net::Ipv4Addr>().is_ok() {
-            config = config.proxy(None);
-        }
+        let config = config(board.host()).redirect_auth_headers(RedirectAuthHeaders::SameHost).accept("application/json");
         Ok(Client { board: board.clone(), agent: config.build().into(), key: key.into() })
     }
 
@@ -208,7 +210,7 @@ impl Client {
     }
 }
 
-fn connection_problem(host: &str, error: &ureq::Error) -> Problem {
+pub(crate) fn connection_problem(host: &str, error: &ureq::Error) -> Problem {
     use ureq::Error::*;
     let offline = |detail: String| Problem::new(ProblemKind::Offline, detail);
     match error {

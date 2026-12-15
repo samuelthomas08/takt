@@ -31,7 +31,7 @@ impl Command {
     fn run(self) {
         match self {
             Command::Undo => store::undo(),
-            Command::Refresh => store::scan(),
+            Command::Refresh => store::refresh(),
             Command::Board => show_board(),
             Command::Clock => store::toggle_clock(),
             Command::Goals => store::propose_goals(),

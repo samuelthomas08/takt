@@ -75,6 +75,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// Beginnt eine feste Zeit, zum Beispiel die Pause, hält die Uhr von selbst an.
     pub pause_at_fixed: bool,
+    /// Beginnt ein Termin aus einem Kalenderabo, hält die Uhr von selbst an.
+    pub pause_at_events: bool,
 }
 
 impl Default for Settings {
@@ -93,6 +95,7 @@ impl Default for Settings {
             keep_running: true,
             check_updates: true,
             pause_at_fixed: true,
+            pause_at_events: true,
         }
     }
 }
