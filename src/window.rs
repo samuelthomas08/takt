@@ -7,6 +7,7 @@ use dioxus::desktop::tao::window::{Icon, ResizeDirection, Window};
 use dioxus::desktop::{Config, WindowBuilder, WindowCloseBehaviour, use_wry_event_handler};
 use dioxus::prelude::*;
 use std::sync::atomic::{AtomicIsize, Ordering};
+use takt_core::types::Theme;
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowPlacement, IsWindowVisible, SW_HIDE, SetWindowPlacement, WINDOWPLACEMENT,
@@ -22,6 +23,26 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 const SHOWN_MAXIMIZED: u32 = 3;
 const RESTORE_TO_MAXIMIZED: u32 = 2;
 
+/// Die Farbe hinter der Seite, dieselbe wie in der Seite, damit beim Öffnen nichts aufblitzt
+fn backdrop() -> (u8, u8, u8, u8) {
+    if system::dark() { (12, 12, 14, 255) } else { (255, 255, 255, 255) }
+}
+
+/// Stellt Fenster und Anzeige am Bildschirm auf hell oder dunkel. Die Seite blendet dabei weich über.
+pub fn set_theme(theme: Theme) {
+    if theme == system::theme() {
+        return;
+    }
+    system::set_theme(theme);
+    let desktop = dioxus::desktop::window();
+    let _ = desktop.webview.set_background_color(backdrop());
+    let _ = desktop.webview.evaluate_script(&format!(
+        "document.startViewTransition(() => {{ document.documentElement.style.colorScheme = '{}' }})",
+        theme.scheme()
+    ));
+    store::show_badge();
+}
+
 pub fn config(page: String) -> Config {
     let window = WindowBuilder::new()
         .with_title("Takt")
@@ -36,8 +57,7 @@ pub fn config(page: String) -> Config {
         .with_window(window)
         .with_menu(None)
         .with_custom_index(page)
-        // Dieselbe Farbe wie die Seite, damit beim Öffnen nichts aufblitzt
-        .with_background_color(if system::dark_theme() { (12, 12, 14, 255) } else { (255, 255, 255, 255) })
+        .with_background_color(backdrop())
         .with_data_directory(system::webview_folder())
         .with_disable_context_menu(!cfg!(debug_assertions))
         .with_on_window(|window, dom| {
@@ -68,7 +88,7 @@ pub fn setup_config(page: String) -> Config {
         .with_window(window)
         .with_menu(None)
         .with_custom_index(page)
-        .with_background_color(if system::dark_theme() { (12, 12, 14, 255) } else { (255, 255, 255, 255) })
+        .with_background_color(backdrop())
         .with_data_directory(crate::setup::webview_folder())
         .with_disable_context_menu(!cfg!(debug_assertions))
         .with_on_window(|window, _| center(&window));

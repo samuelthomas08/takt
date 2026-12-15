@@ -4,7 +4,7 @@ use dioxus::prelude::*;
 use takt_core::calendar;
 use takt_core::fields::role_of;
 use takt_core::time::{clock, parse_clock};
-use takt_core::types::{ColumnRole, FixedBlock, HUES, Minute, Settings, project_of};
+use takt_core::types::{ColumnRole, FixedBlock, HUES, Minute, Settings, Theme, project_of};
 use takt_core::update::{self, LineKind};
 use takt_core::view::ago_label;
 use takt_core::youtrack::Board;
@@ -13,13 +13,14 @@ use super::icons;
 use super::parts::{Button, INPUT, Icon, Segmented, Switch, Variant, merge};
 use super::{HUE_NAMES, hue_class};
 use crate::store::{self, CALENDARS, Mode, NOW, STATE, SUBSCRIBING, SYNC, Tab, UPDATE, Update};
-use crate::system;
+use crate::{system, window};
 
 const DAYS: [&str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
-const TABS: [(Tab, &str, &str); 5] = [
+const TABS: [(Tab, &str, &str); 6] = [
     (Tab::Time, "Arbeitszeit", icons::CALENDAR_CLOCK),
     (Tab::Calendars, "Kalender", icons::CALENDAR_DAYS),
     (Tab::Tickets, "Tickets", icons::LIST_CHECKS),
+    (Tab::Look, "Aussehen", icons::SUN),
     (Tab::Youtrack, "YouTrack", icons::PLUG),
     (Tab::Update, "Updates", icons::DOWNLOAD),
 ];
@@ -103,6 +104,9 @@ pub fn SettingsDialog(tab: Tab) -> Element {
                         },
                         Tab::Tickets => rsx! {
                             TicketsTab { draft }
+                        },
+                        Tab::Look => rsx! {
+                            LookTab { draft }
                         },
                         Tab::Youtrack => rsx! {
                             YoutrackTab { draft, typed_key: key }
@@ -409,6 +413,26 @@ fn upcoming(calendar: &calendar::Calendar, today: chrono::NaiveDate) -> String {
         0 => "keine kommenden Termine".into(),
         1 => "1 kommender Termin".into(),
         count => format!("{count} kommende Termine"),
+    }
+}
+
+/// Hell oder dunkel. Das gilt sofort, denn was man wählt, will man gleich sehen.
+#[component]
+fn LookTab(draft: Signal<Settings>) -> Element {
+    rsx! {
+        Group { title: "Hell oder dunkel", hint: "Gilt sofort, auch für die kleine Anzeige am Bildschirm. Mit „Wie Windows“ wechselt Takt mit, wenn du Windows umstellst.",
+            Segmented {
+                label: "Hell oder dunkel",
+                options: vec![(Theme::System, "Wie Windows"), (Theme::Light, "Hell"), (Theme::Dark, "Dunkel")],
+                value: STATE.read().settings.theme,
+                onchange: move |theme| {
+                    // Auch im Entwurf, sonst nähme „Speichern“ die Wahl wieder zurück.
+                    draft.write().theme = theme;
+                    STATE.write().settings.theme = theme;
+                    window::set_theme(theme);
+                },
+            }
+        }
     }
 }
 

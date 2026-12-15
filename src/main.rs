@@ -36,13 +36,16 @@ fn font(file: &[u8], range: &str) -> String {
 /// Die eine Seite, in der die Oberfläche lebt. `lang` sorgt für deutsche Silbentrennung.
 fn page() -> String {
     let fonts = font(LATIN, LATIN_RANGE) + &font(LATIN_EXT, LATIN_EXT_RANGE);
+    let scheme = system::theme().scheme();
     format!(
-        "<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\"><title>Takt</title>\
+        "<!doctype html><html lang=\"de\" style=\"color-scheme:{scheme}\"><head><meta charset=\"utf-8\"><title>Takt</title>\
          <style>{fonts}{STYLE}</style></head><body><div id=\"main\"></div><script>{SCRIPT}</script></body></html>"
     )
 }
 
 fn main() {
+    // Vor dem ersten Bild, damit es gleich in den richtigen Farben kommt
+    system::set_theme(files::load_state().unwrap_or_default().settings.theme);
     // Mit `--einrichten` oder `--entfernen` zeigt sich statt der App das Fenster zum Einrichten.
     if setup::from_args().is_some() {
         dioxus::LaunchBuilder::desktop().with_cfg(window::setup_config(page())).launch(ui::setup::Setup);

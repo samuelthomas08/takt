@@ -22,7 +22,7 @@
 - **Pause heißt Pause.** Beginnt eine feste Zeit wie die Mittagspause, hält die Uhr von selbst an.
 - **Termine aus deinen Kalendern.** Ein Kalenderabo (`webcal://…`) bringt deine Termine in den Kalender, auch für die nächsten Wochen. Beginnt einer, hält die Uhr an.
 - **Kleine Anzeige am Bildschirm.** Ist das Fenster zu, zeigt eine schwebende Pille die laufende Zeit in der Farbe des Projekts.
-- **Eine Farbe je Projekt**, hell und dunkel nach der Einstellung von Windows.
+- **Eine Farbe je Projekt**, hell oder dunkel, wie Windows oder nach deiner Wahl.
 - **Liest nur.** Takt ändert in YouTrack nichts. Gestoppte Zeiten bleiben auf deinem PC, der API-Schlüssel liegt in der Anmeldeinformationsverwaltung von Windows.
 - **Klein.** Das Programm hat knapp 8 MB und braucht weder Electron noch ein Konto, zum Einrichten auch keine Adminrechte.
 - **Updates in der App.** Gibt es eine neuere Fassung, steht das oben im Fenster. Ein Klick lädt sie und spielt sie ein.
@@ -69,6 +69,7 @@ Takt hat eine Seite: links die Uhr, die Ziele des Tages und die Tickets, rechts 
 - **Ändern:** Blöcke verschieben, an Ober- und Unterkante ziehen oder anklicken und die Zeiten tippen. Dort lässt sich auch das Ticket ändern oder der Eintrag löschen. Gestoppte Zeit rastet auf fünf Minuten, Einträge überschneiden sich nie und liegen nie in der Zukunft.
 - **Zoomen:** Strg und Mausrad über dem Kalender, die Zweifingergeste auf dem Touchpad, Strg+Plus und Strg+Minus oder die beiden Knöpfe oben. Hinein werden die Stunden höher, und die Stelle unter der Maus bleibt stehen. Heraus kommen Stunden vor und nach der Arbeitszeit dazu, bis der ganze Tag zu sehen ist. So lässt sich auch früh morgens oder spät abends nachtragen. Strg+0 stellt zurück. Takt merkt sich den Zoom.
 - **Farben:** Jedes Projekt (der Teil der Ticketnummer vor dem Strich, etwa „APP“) hat eine eigene Farbe, im Kalender wie in den Listen. Ändern lässt sie sich unter Einstellungen → Tickets.
+- **Hell oder dunkel:** Takt richtet sich nach Windows. Unter Einstellungen → Aussehen lässt es sich fest auf hell oder dunkel stellen.
 - **Feste Zeiten:** Beginnt eine feste Zeit, zum Beispiel die Pause, hält Takt die Uhr des laufenden Tickets an und sagt es. „Rückgängig“ lässt sie durchlaufen. Danach machst du selbst weiter, mit P oder dem Knopf in der Karte. Abstellen lässt sich das unter Einstellungen → Arbeitszeit.
 - **Unterbrechung:** War Takt oder der PC bei laufender Uhr aus, endet sie beim letzten Lebenszeichen. Ein Hinweis bietet an, sie stattdessen durchlaufen zu lassen.
 
@@ -208,7 +209,7 @@ Ein Schlüssel steht nur in einem Fall in einer Datei: in einem Testlauf gegen e
 - `assets/` enthält Stylesheet, Schrift, Symbol und `page.js`, das einzige JavaScript: Es reicht Tasten und Mausbewegungen weiter, die die Oberfläche sonst nicht erreichen.
 - `vendor/` enthält `WebView2Loader.dll` und drei kleine angepasste Pakete, mit denen der Bau ohne Visual Studio gelingt. Die Gründe stehen in den Dateien selbst.
 
-**Veröffentlichen:** Fassung in `Cargo.toml` hochzählen, den Abschnitt in `CHANGELOG.md` schreiben, dann ein Tag wie `v2.5.0` hochladen. `.github/workflows/release.yml` baut daraus Setup und ZIP-Datei und legt das Release an. Erst damit finden ältere Fassungen das Update.
+**Veröffentlichen:** Fassung in `Cargo.toml` hochzählen, den Abschnitt in `CHANGELOG.md` schreiben, dann ein Tag wie `v2.5.1` hochladen. `.github/workflows/release.yml` baut daraus Setup und ZIP-Datei und legt das Release an. Erst damit finden ältere Fassungen das Update.
 
 ## Lizenz
 

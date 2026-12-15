@@ -52,6 +52,27 @@ pub struct FixedBlock {
     pub end: Minute,
 }
 
+/// Helles oder dunkles Fenster. Ohne eigene Wahl gilt, was in Windows eingestellt ist.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    /// Der Wert für `color-scheme` in der Seite. Alle Farben dort hängen daran.
+    pub fn scheme(self) -> &'static str {
+        match self {
+            Theme::System => "light dark",
+            Theme::Light => "light",
+            Theme::Dark => "dark",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -77,6 +98,7 @@ pub struct Settings {
     pub pause_at_fixed: bool,
     /// Beginnt ein Termin aus einem Kalenderabo, hält die Uhr von selbst an.
     pub pause_at_events: bool,
+    pub theme: Theme,
 }
 
 impl Default for Settings {
@@ -96,6 +118,7 @@ impl Default for Settings {
             check_updates: true,
             pause_at_fixed: true,
             pause_at_events: true,
+            theme: Theme::System,
         }
     }
 }

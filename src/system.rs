@@ -1,10 +1,11 @@
 //! Was Takt von Windows braucht: Uhrzeit, Ordner, Autostart, helles oder dunkles Fenster.
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeDelta};
+use takt_core::types::Theme;
 use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
@@ -60,7 +61,27 @@ pub fn webview_folder() -> PathBuf {
     }
 }
 
-pub fn dark_theme() -> bool {
+/// Die Wahl aus den Einstellungen
+static THEME: Mutex<Theme> = Mutex::new(Theme::System);
+
+pub fn theme() -> Theme {
+    *THEME.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn set_theme(theme: Theme) {
+    *THEME.lock().unwrap_or_else(PoisonError::into_inner) = theme;
+}
+
+/// Ist Takt gerade dunkel? Die eigene Wahl geht vor, sonst entscheidet Windows.
+pub fn dark() -> bool {
+    match theme() {
+        Theme::System => dark_windows(),
+        Theme::Light => false,
+        Theme::Dark => true,
+    }
+}
+
+fn dark_windows() -> bool {
     let key = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     let light = RegKey::predef(HKEY_CURRENT_USER).open_subkey(key).and_then(|key| key.get_value::<u32, _>("AppsUseLightTheme"));
     light.is_ok_and(|light| light == 0)

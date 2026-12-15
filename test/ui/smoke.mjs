@@ -286,6 +286,35 @@ try {
   check('Der Termin hält die Uhr an', await until(async () => (await one('.toast')).includes('Termin mit Kunde: Uhr für WEB-101 angehalten')), `${await one('.toast')} ${JSON.stringify(await c.text('aside section'))}`);
   check('Die Arbeit endet, wo der Termin anfängt', await until(async () => (await blocks()).some((label) => label.endsWith('–14:00'))), JSON.stringify(await blocks()));
   check('Die Adresse des Kalenders steht nicht bei den Einstellungen', !fs.readFileSync(file, 'utf8').includes('team.ics') && fs.readFileSync(path.join(app.data, 'calendars.json'), 'utf8').includes('team.ics'));
+
+  // Hell oder dunkel: Die Wahl gilt sofort, geht vor der von Windows und übersteht den Neustart.
+  const windows = (value) => c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
+  const ground = () => c.ev('getComputedStyle(document.querySelector("[role=dialog]") ?? document.body).backgroundColor');
+  const look = async (name) => {
+    await c.tap('[role=dialog] [aria-label="Hell oder dunkel"] button', name);
+    await sleep(400);
+  };
+  await windows('dark');
+  await c.key(',', { ctrl: true });
+  await until(async () => (await c.text('[role=dialog] nav button')).includes('Aussehen'));
+  await c.tap('[role=dialog] nav button', 'Aussehen');
+  check('Ohne Wahl ist Takt dunkel wie Windows', await until(async () => (await ground()) === 'rgb(28, 28, 31)'), await ground());
+  await look('Hell');
+  check('„Hell“ gilt sofort, auch wenn Windows dunkel ist', await until(async () => (await ground()) === 'rgb(255, 255, 255)'), await ground());
+  await windows('light');
+  await look('Dunkel');
+  check('„Dunkel“ gilt, auch wenn Windows hell ist', await until(async () => (await ground()) === 'rgb(28, 28, 31)'), await ground());
+  check('Nach der Wahl gibt es nichts mehr zu speichern', await c.ev('[...document.querySelectorAll("[role=dialog] footer button")].find((b) => b.textContent.trim() === "Speichern").disabled'));
+  await look('Wie Windows');
+  check('„Wie Windows“ folgt wieder Windows', await until(async () => (await ground()) === 'rgb(255, 255, 255)'), await ground());
+  await look('Hell');
+  await until(() => fs.readFileSync(file, 'utf8').includes('"theme":"light"'));
+  last.push(...c.logs);
+  await app.stop();
+  app = await launch({ now: '2026-12-10T14:02:00', fresh: false });
+  c = app.page;
+  await windows('dark');
+  check('Nach dem Neustart ist Takt immer noch hell', await until(async () => (await ground()) === 'rgb(255, 255, 255)'), await ground());
   c.logs.push(...last);
 
   check('Keine Fehler in der Oberfläche',!c.logs.some((line) => line.startsWith('FEHLER') || line.startsWith('error')), c.logs.join(' | '));

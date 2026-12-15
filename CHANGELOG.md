@@ -2,6 +2,10 @@
 
 Der Abschnitt einer Fassung ist zugleich der Text ihres Release auf GitHub und steht in Takt unter Einstellungen → Updates.
 
+## 2.5.1
+
+- **Hell oder dunkel selbst wählen.** Unter Einstellungen → Aussehen stehen „Wie Windows“, „Hell“ und „Dunkel“. Die Wahl gilt sofort, auch für die kleine Anzeige am Bildschirm.
+
 ## 2.5.0
 
 - **Kalenderabos.** Unter Einstellungen → Kalender lassen sich Kalender mit einer Adresse wie `webcal://…` abonnieren. Ihre Termine stehen als Karten mit Rand im Kalender und sehen damit anders aus als feste Zeiten.

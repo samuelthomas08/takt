@@ -63,6 +63,7 @@ pub enum Tab {
     Time,
     Calendars,
     Tickets,
+    Look,
     Youtrack,
     Update,
 }

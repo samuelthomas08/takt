@@ -204,7 +204,7 @@ fn send(command: Command) {
 
 /// Zeichnet neu, falls sich etwas geändert hat, und stellt das Bild an seinen Platz.
 fn refresh(badge: &mut Badge) {
-    let dark = system::dark_theme();
+    let dark = system::dark();
     let wanted = (badge.status.clone(), badge.hovered, dark);
     let moved = badge.grab.as_ref().is_some_and(|grab| grab.dragging);
     if badge.painted.as_ref() == Some(&wanted) && !moved {
