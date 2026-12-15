@@ -38,7 +38,7 @@ pub fn Popover() -> Element {
                     let _ = event.set_focus(true).await;
                 },
                 "data-side": if selected.side == PopSide::Right { "right" } else { "bottom" },
-                class: "pop pop-in w-[352px] rounded-2xl border border-line bg-card p-5 shadow-[0_24px_60px_-16px_rgb(0_0_0/0.35)] outline-none",
+                class: "pop pop-in w-[372px] rounded-[20px] border border-line bg-card p-6 shadow-[0_24px_60px_-16px_rgb(0_0_0/0.35)] outline-none",
                 onclick: move |event| event.stop_propagation(),
                 if let Pop::Ticket(id) = &selected.what {
                     Ticket { id: id.clone() }
@@ -121,9 +121,9 @@ fn Ticket(id: String) -> Element {
             }
         }
 
-        h3 { class: "selectable mt-2 text-[18px]/[1.3] font-semibold tracking-[-0.01em] text-balance", "{ticket.title}" }
+        h3 { class: "selectable mt-3 text-[18px]/[1.3] font-semibold tracking-[-0.01em] text-balance", "{ticket.title}" }
 
-        dl { class: "mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm",
+        dl { class: "mt-6 grid grid-cols-2 gap-x-5 gap-y-4 text-sm",
             Fact { name: "Schätzung",
                 if let Some(estimate) = ticket.estimate {
                     "{duration(estimate)}"
@@ -156,7 +156,7 @@ fn Ticket(id: String) -> Element {
             }
         }
 
-        div { class: "mt-5 grid grid-cols-2 gap-2",
+        div { class: "mt-7 grid grid-cols-2 gap-2.5",
             if done {
                 Button { class: "col-span-2", onclick: act(store::reopen),
                     Icon { shape: icons::UNDO, class: "size-4" }
@@ -293,9 +293,9 @@ fn EntryCard(block: Block, pieces: usize, whole: Minute) -> Element {
             }
         }
 
-        h3 { class: "selectable mt-2 text-[18px]/[1.3] font-semibold tracking-[-0.01em] text-balance", "{work.title}" }
+        h3 { class: "selectable mt-3 text-[18px]/[1.3] font-semibold tracking-[-0.01em] text-balance", "{work.title}" }
 
-        div { class: "mt-4 flex items-center gap-2 text-sm",
+        div { class: "mt-5 flex items-center gap-2 text-sm",
             input {
                 r#type: "time",
                 aria_label: "Beginn",
@@ -336,7 +336,7 @@ fn EntryCard(block: Block, pieces: usize, whole: Minute) -> Element {
             p { class: "mt-2 text-[13px] text-soft", "An diesem Tag insgesamt {duration(whole)} in {pieces} Stücken." }
         }
 
-        div { class: "mt-5 grid grid-cols-2 gap-2",
+        div { class: "mt-7 grid grid-cols-2 gap-2.5",
             if running {
                 Button {
                     variant: Variant::Primary,

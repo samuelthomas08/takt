@@ -135,7 +135,7 @@ pub fn Setup() -> Element {
 
     rsx! {
         main { class: "grid h-full grid-cols-[minmax(0,1fr)_minmax(0,1fr)]",
-            div { class: "drag absolute inset-x-0 top-0 h-13" }
+            div { class: "drag absolute inset-x-0 top-0 h-15" }
             section { class: "flex flex-col justify-center px-12 py-12",
                 Mark { class: "size-11" }
                 h1 { class: "mt-6 text-[34px]/[1.08] font-semibold tracking-[-0.03em] text-balance", "{title}" }

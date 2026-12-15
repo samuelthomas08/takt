@@ -235,15 +235,15 @@ pub fn SearchDialog(panel: Panel) -> Element {
     };
 
     rsx! {
-        div { class: "fixed inset-0 z-40 bg-black/35 backdrop-blur-[2px]", onclick: move |_| store::close_panel() }
+        div { class: "dim fixed inset-0 z-40 bg-black/35 backdrop-blur-[2px]", onclick: move |_| store::close_panel() }
         div {
             role: "dialog",
             aria_label: "Suchen",
-            class: "pop-in fixed inset-x-0 top-[14vh] z-50 mx-auto w-[min(600px,calc(100vw-48px))] overflow-hidden rounded-3xl border border-line bg-card shadow-[0_32px_80px_-20px_rgb(0_0_0/0.45)] outline-none",
-            div { class: "flex items-center gap-3 border-b border-line px-5",
+            class: "pop-in fixed inset-x-0 top-[14vh] z-50 mx-auto w-[min(640px,calc(100vw-48px))] overflow-hidden rounded-3xl border border-line bg-card shadow-[0_32px_80px_-20px_rgb(0_0_0/0.45)] outline-none",
+            div { class: "flex items-center gap-3.5 border-b border-line px-6",
                 Icon { shape: icons::SEARCH, class: "size-5 text-soft" }
                 input {
-                    class: "h-14 flex-1 bg-transparent text-base outline-none placeholder:text-soft",
+                    class: "h-16 flex-1 bg-transparent text-base outline-none placeholder:text-soft",
                     placeholder,
                     spellcheck: "false",
                     value: "{query}",
@@ -257,9 +257,9 @@ pub fn SearchDialog(panel: Panel) -> Element {
                     onkeydown: keys,
                 }
             }
-            div { role: "listbox", class: "max-h-[46vh] overflow-y-auto p-2",
+            div { role: "listbox", class: "max-h-[46vh] overflow-y-auto p-3",
                 if !hint.is_empty() {
-                    p { class: "px-3 pt-2 pb-1 text-[13px] text-soft", "{hint}" }
+                    p { class: "px-3.5 pt-2 pb-2 text-[13px] text-soft", "{hint}" }
                 }
                 if found.is_empty() {
                     p { class: "px-3 py-8 text-center text-sm text-soft", "Nichts gefunden." }
@@ -268,12 +268,12 @@ pub fn SearchDialog(panel: Panel) -> Element {
                     div { key: "{key_of(&item)}",
                         // Über der ersten Zeile jeder Gruppe steht deren Name.
                         if index == 0 || found[index - 1].group != item.group {
-                            p { class: "px-3 pt-3 pb-1 text-[13px] text-soft", "{item.group}" }
+                            p { class: "px-3.5 pt-5 pb-2 first:pt-2 text-[13px] text-soft", "{item.group}" }
                         }
                         div {
                             role: "option",
                             aria_selected: if index == chosen { "true" } else { "false" },
-                            class: "flex h-11 items-center gap-3 rounded-xl px-3 text-[15px]",
+                            class: "flex h-12 items-center gap-3.5 rounded-[14px] px-3.5 text-[15px]",
                             class: if index == chosen { "bg-ink/6" },
                             onmounted: {
                                 let (rows, key) = (rows.clone(), key_of(&item));

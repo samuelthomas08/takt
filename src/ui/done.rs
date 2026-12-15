@@ -57,25 +57,28 @@ fn Clock() -> Element {
             section {
                 key: "{key}",
                 aria_label: "Laufende Uhr",
-                class: "card-in beam relative overflow-hidden rounded-[22px] bg-linear-to-b from-accent to-accent-deep p-5 text-white",
+                class: "card-in beam relative overflow-hidden rounded-[26px] bg-linear-to-b from-accent to-accent-deep p-6 text-white max-[1120px]:p-5",
                 class: "{super::hue(&work.ticket)}",
                 div { class: "dots absolute inset-0 opacity-25 mask-[linear-gradient(215deg,#000,transparent_52%)]", aria_hidden: "true" }
                 div { class: "relative",
                     div { class: "flex justify-between text-sm font-medium text-white/85",
-                        span { "Läuft" }
+                        span { class: "flex items-center gap-2",
+                            span { class: "pulse size-2 rounded-full bg-white", aria_hidden: "true" }
+                            "Läuft"
+                        }
                         span { class: "tabular-nums", "seit {started}" }
                     }
                     Stopwatch { since: running.since }
                     if let Some(estimate) = estimate {
-                        div { class: "mt-3 h-1.5 overflow-hidden rounded-full bg-white/25",
+                        div { class: "mt-5 h-1.5 overflow-hidden rounded-full bg-white/25",
                             div {
-                                class: "h-full rounded-full bg-white transition-[width] duration-600 ease-out",
+                                class: "grow-in h-full rounded-full bg-white transition-[width] duration-600 ease-out",
                                 style: "width: {(f64::from(spent) / f64::from(estimate) * 100.0).min(100.0):.2}%",
                             }
                         }
                     }
-                    h2 { class: "selectable mt-4 line-clamp-3 text-[17px]/[1.35] font-semibold text-balance", "{work.title}" }
-                    p { class: "mt-1 flex flex-wrap gap-x-2 text-[13px] text-white/80 tabular-nums",
+                    h2 { class: "selectable mt-6 line-clamp-3 text-[17px]/[1.35] font-semibold text-balance", "{work.title}" }
+                    p { class: "mt-2 flex flex-wrap gap-x-2.5 gap-y-1 text-[13px] text-white/80 tabular-nums",
                         if id.is_empty() {
                             span { "Ohne Ticket" }
                         } else if let Some(url) = url.clone() {
@@ -96,14 +99,15 @@ fn Clock() -> Element {
                             span { "insgesamt {duration(spent)} gestoppt" }
                         }
                     }
-                    div { class: "mt-4 flex gap-2",
-                        Button { variant: Variant::OnAccent, class: "flex-1", onclick: move |_| store::pause(),
+                    div { class: "mt-6 flex gap-2.5",
+                        Button { variant: Variant::OnAccent, class: "h-10 flex-1", onclick: move |_| store::pause(),
                             Icon { shape: icons::PAUSE, class: "size-4 fill-current", stroke: 1.5 }
                             "Pause"
                         }
                         if known {
                             Button {
                                 variant: Variant::OnAccentGhost,
+                                class: "h-10",
                                 onclick: {
                                     let id = id.clone();
                                     move |_| store::complete(&id)
@@ -124,7 +128,7 @@ fn Clock() -> Element {
 fn Stopwatch(since: DateTime<Local>) -> Element {
     let (minutes, seconds) = stopwatch((TIME() - since).num_seconds());
     rsx! {
-        div { class: "mt-1 flex items-baseline",
+        div { class: "mt-3 flex items-baseline",
             Rolling { text: minutes, class: "text-[76px] leading-none font-light tracking-[-0.05em]" }
             span { class: "ml-1 text-[26px] font-light tracking-[-0.03em] text-white/70 tabular-nums", ":{seconds}" }
         }
@@ -137,28 +141,28 @@ fn Idle() -> Element {
     let (value, unit) = countdown(tracked(&log.blocks(&[now.date], now)));
     let latest = log.latest().map(|entry| entry.work.clone());
     rsx! {
-        section { aria_label: "Uhr", class: "rounded-[22px] border border-line bg-card p-5",
+        section { aria_label: "Uhr", class: "card-in rounded-[26px] border border-line bg-card p-6 max-[1120px]:p-5",
             p { class: "text-sm font-medium text-soft", "Heute gestoppt" }
-            div { class: "mt-1 flex items-baseline gap-1.5",
+            div { class: "mt-3 flex items-baseline gap-1.5",
                 Rolling { text: value, class: "text-[56px] leading-none font-light tracking-[-0.05em]" }
                 span { class: "text-lg text-soft", "{unit}" }
             }
-            p { class: "mt-3 line-clamp-2 text-[15px] text-pretty",
+            p { class: "mt-5 line-clamp-2 text-[15px] text-pretty",
                 if let Some(work) = &latest {
                     "Die Uhr steht. Zuletzt: {work.title}"
                 } else {
                     "Die Uhr steht. Such dir aus, woran du arbeitest, und sie läuft mit."
                 }
             }
-            div { class: "mt-4 flex gap-2",
+            div { class: "mt-6 flex flex-wrap gap-2.5 *:flex-1",
                 if latest.is_some() {
-                    Button { variant: Variant::Primary, class: "flex-1", onclick: move |_| store::resume(),
+                    Button { variant: Variant::Primary, class: "h-10 flex-1", onclick: move |_| store::resume(),
                         Icon { shape: icons::PLAY, class: "size-4 fill-current", stroke: 1.5 }
                         "Weitermachen"
                     }
-                    Button { onclick: move |_| store::open_panel(Panel::Pick(Pick::Start)), "Etwas anderes" }
+                    Button { class: "h-10", onclick: move |_| store::open_panel(Panel::Pick(Pick::Start)), "Etwas anderes" }
                 } else {
-                    Button { variant: Variant::Primary, class: "flex-1", onclick: move |_| store::open_panel(Panel::Pick(Pick::Start)),
+                    Button { variant: Variant::Primary, class: "h-10 flex-1", onclick: move |_| store::open_panel(Panel::Pick(Pick::Start)),
                         Icon { shape: icons::PLAY, class: "size-4 fill-current", stroke: 1.5 }
                         "Uhr starten"
                     }
@@ -179,7 +183,7 @@ fn CutNotice() -> Element {
         format!("{} um {}", relative_day(at.date, today), clock(at.minute))
     };
     rsx! {
-        section { class: "mt-3 rounded-2xl bg-signal-tint p-4",
+        section { class: "title-in mt-4 rounded-2xl bg-signal-tint p-5",
             p { class: "text-sm text-pretty", "Takt oder der PC war zwischendurch aus. Die Uhr für {cut.work.label()} endet deshalb {when}." }
             div { class: "mt-3 flex flex-wrap gap-1",
                 Button { class: "h-8 px-3", onclick: move |_| store::mend_cut(),
@@ -205,11 +209,14 @@ fn Goals() -> Element {
     let goals = state.goals_of(date).to_vec();
     let reached = goals.iter().filter(|goal| is_reached(goal, &state)).count();
     rsx! {
-        section { aria_label: "Ziele", class: "mt-6",
+        section { aria_label: "Ziele", class: "mt-10",
             div { class: HEAD,
                 h2 { class: "text-sm font-semibold", "Ziele {relative_day(date, today)}" }
                 if !goals.is_empty() {
-                    span { class: "text-[13px] text-soft tabular-nums", "{reached} von {goals.len()} erreicht" }
+                    // Mit Schlüssel, damit der Zähler bei jedem erreichten Ziel kurz aufhüpft
+                    for count in [reached] {
+                        span { key: "{count}", class: if count > 0 { "bump" }, class: "text-[13px] text-soft tabular-nums", "{count} von {goals.len()} erreicht" }
+                    }
                 }
             }
             if goals.is_empty() {
@@ -218,7 +225,7 @@ fn Goals() -> Element {
                 }
                 Button { class: "mt-3 ml-2 h-8 px-3", onclick: move |_| store::propose_goals(), "Ziele vorschlagen" }
             }
-            ul {
+            ul { class: "space-y-1",
                 for goal in goals {
                     GoalRow { key: "{goal.id}", goal, date }
                 }
@@ -254,12 +261,12 @@ fn GoalRow(goal: Goal, date: NaiveDate) -> Element {
         () => "nicht mehr auf dem Board",
     };
     rsx! {
-        li { class: "group relative", class: "{super::hue(&id)}",
+        li { class: "rise group relative", class: "{super::hue(&id)}",
             button {
                 r#type: "button",
                 // Was nicht mehr auf dem Board steht, hat kein Ticketfenster.
                 disabled: !known,
-                class: "grid w-full grid-cols-[46px_minmax(0,1fr)_auto] gap-x-2 rounded-xl px-2 py-2 text-left transition-colors",
+                class: "grid w-full grid-cols-[48px_minmax(0,1fr)_auto] gap-x-2.5 rounded-[14px] px-2 py-2.5 text-left transition-colors",
                 class: if open { "bg-ink/7" } else { "enabled:hover:bg-ink/5" },
                 style: if open { "anchor-name: --pop" },
                 onclick: move |event| {
@@ -267,14 +274,14 @@ fn GoalRow(goal: Goal, date: NaiveDate) -> Element {
                     store::toggle_pop(selected.clone());
                 },
                 if reached {
-                    span { class: "{START} row-span-2 self-center border-accent bg-tint text-accent-ink",
+                    span { class: "{START} ticked row-span-2 self-center border-accent bg-tint text-accent-ink",
                         Icon { shape: icons::CHECK, class: "size-3.5", stroke: 2.8 }
                     }
                 } else {
                     span { class: "{START} row-span-2 self-center border-dashed border-ink/25" }
                 }
                 span { class: "col-span-2 truncate text-sm leading-5 font-medium text-soft", "{title}" }
-                span { class: "mt-0.5 flex min-w-0 items-center gap-2 text-[13px] leading-5 whitespace-nowrap text-soft",
+                span { class: "mt-1 flex min-w-0 items-center gap-2.5 text-[13px] leading-5 whitespace-nowrap text-soft",
                     super::parts::TicketId { id: id.clone() }
                     span { class: "truncate", "{outcome}" }
                 }
@@ -285,7 +292,7 @@ fn GoalRow(goal: Goal, date: NaiveDate) -> Element {
                     r#type: "button",
                     aria_label: "{id} ist kein Ziel mehr",
                     title: "Kein Ziel mehr",
-                    class: "absolute right-2 bottom-1.5 grid size-6 place-items-center rounded-full border-[1.5px] border-ink/30 bg-card opacity-0 transition group-hover:opacity-100 hover:border-accent hover:bg-accent hover:text-white focus-visible:opacity-100 active:scale-90",
+                    class: "absolute right-2 bottom-2 grid size-6 scale-60 place-items-center rounded-full border-[1.5px] border-ink/30 bg-card opacity-0 springy group-hover:scale-100 group-hover:opacity-100 hover:border-accent hover:bg-accent hover:text-white focus-visible:scale-100 focus-visible:opacity-100 active:scale-90",
                     onclick: {
                         let id = id.clone();
                         move |_| store::remove_goal(&id)
@@ -322,8 +329,8 @@ fn Totals() -> Element {
         None => String::new(),
     };
     rsx! {
-        section { class: "mt-6",
-            div { class: "flex items-baseline justify-between px-2 pb-1.5",
+        section { class: "mt-10",
+            div { class: HEAD,
                 h2 { class: "text-sm font-semibold", "{heading}" }
                 span { class: "text-[13px] text-soft tabular-nums", "{duration(sum)}" }
             }
@@ -332,7 +339,7 @@ fn Totals() -> Element {
                     "Noch nichts gestoppt. Starte die Uhr bei einem Ticket, oder zieh im Kalender über eine freie Zeit, um etwas nachzutragen."
                 }
             }
-            ul {
+            ul { class: "space-y-1",
                 for total in works {
                     TotalRow { key: "{total.work.ticket}:{total.work.title}", days: if week { days_of(&total.work) } else { String::new() }, total, week }
                 }
@@ -361,14 +368,14 @@ fn TotalRow(
     let lead = if week { short_duration(total.minutes) } else { clock(total.start) };
     let running = total.running;
     rsx! {
-        li { class: "group relative",
+        li { class: "rise group relative",
             button {
                 r#type: "button",
                 // Was nicht mehr auf dem Board steht, hat kein Ticketfenster.
                 disabled: !known,
                 class: "{super::hue(&work.ticket)}",
-                class: "grid w-full gap-x-2 rounded-xl px-2 py-2 text-left transition-colors",
-                class: if week { "grid-cols-[56px_minmax(0,1fr)_auto]" } else { "grid-cols-[46px_minmax(0,1fr)_auto]" },
+                class: "grid w-full gap-x-2.5 rounded-[14px] px-2 py-2.5 text-left transition-colors",
+                class: if week { "grid-cols-[56px_minmax(0,1fr)_auto]" } else { "grid-cols-[48px_minmax(0,1fr)_auto]" },
                 class: if open { "bg-ink/7" } else { "enabled:hover:bg-ink/5" },
                 style: if open { "anchor-name: --pop" },
                 onclick: move |event| {
@@ -377,7 +384,7 @@ fn TotalRow(
                 },
                 span { class: "text-sm leading-5 font-medium tabular-nums", "{lead}" }
                 span { class: "col-span-2 truncate text-sm leading-5 font-medium", "{work.title}" }
-                span { class: "col-start-2 mt-0.5 flex min-w-0 items-center gap-2 text-[13px] leading-5 whitespace-nowrap text-soft",
+                span { class: "col-start-2 mt-1 flex min-w-0 items-center gap-2.5 text-[13px] leading-5 whitespace-nowrap text-soft",
                     if work.ticket.is_empty() {
                         "Ohne Ticket"
                     } else {
@@ -393,13 +400,13 @@ fn TotalRow(
                     }
                 }
                 if !week {
-                    span { class: "mt-0.5 text-[13px] leading-5 text-soft tabular-nums transition-opacity group-hover:opacity-0", "{duration(total.minutes)}" }
+                    span { class: "mt-1 text-[13px] leading-5 text-soft tabular-nums transition-opacity group-hover:opacity-0", "{duration(total.minutes)}" }
                 }
             }
             button {
                 r#type: "button",
                 aria_label: if running { "Uhr anhalten" } else { "Weitermachen mit {work.label()}" },
-                class: "absolute right-2 bottom-1.5 grid size-6 place-items-center rounded-full border-[1.5px] border-ink/30 bg-card opacity-0 transition group-hover:opacity-100 hover:border-accent hover:bg-accent hover:text-white focus-visible:opacity-100 active:scale-90",
+                class: "absolute right-2 bottom-2 grid size-6 scale-60 place-items-center rounded-full border-[1.5px] border-ink/30 bg-card opacity-0 springy group-hover:scale-100 group-hover:opacity-100 hover:border-accent hover:bg-accent hover:text-white focus-visible:scale-100 focus-visible:opacity-100 active:scale-90",
                 onclick: {
                     let work = work.clone();
                     move |_| start_or_pause(&work, running)
@@ -410,9 +417,9 @@ fn TotalRow(
     }
 }
 
-const HEAD: &str = "flex items-baseline justify-between px-2 pb-1.5";
+const HEAD: &str = "flex items-baseline justify-between px-2 pb-3";
 /// Der runde Knopf vor einer Zeile, der die Uhr startet
-const START: &str = "grid size-8 shrink-0 place-items-center rounded-full border transition active:scale-90";
+const START: &str = "grid size-8 shrink-0 place-items-center rounded-full border springy group-hover:scale-106 active:scale-90";
 
 /// Womit es weitergehen kann: die offenen Tickets des Boards und Arbeit ohne Ticket
 fn Launcher() -> Element {
@@ -448,12 +455,12 @@ fn Launcher() -> Element {
     let is_goal = |ticket: &Ticket| state.goals_of(today).iter().any(|goal| goal.id == ticket.id);
     rsx! {
         for (column, tickets) in groups {
-            section { key: "{column}", class: "mt-6",
+            section { key: "{column}", class: "mt-10",
                 div { class: HEAD,
                     h2 { class: "text-sm font-semibold", "{column}" }
                     span { class: "text-[13px] text-soft tabular-nums", "{tickets.len()}" }
                 }
-                ul {
+                ul { class: "space-y-1",
                     for ticket in tickets {
                         OpenRow { key: "{ticket.id}", running: runs(&Work::new(&ticket.id, &ticket.title)), addable: !is_goal(&ticket), ticket }
                     }
@@ -461,16 +468,16 @@ fn Launcher() -> Element {
             }
         }
 
-        section { class: "mt-6",
+        section { class: "mt-10",
             div { class: HEAD,
                 h2 { class: "text-sm font-semibold", "Ohne Ticket" }
             }
-            ul {
+            ul { class: "space-y-1",
                 for title in recent {
-                    li { key: "{title}",
+                    li { key: "{title}", class: "rise",
                         button {
                             r#type: "button",
-                            class: "group flex h-11 w-full items-center gap-3 rounded-xl px-2 text-left text-sm font-medium transition-colors hover:bg-ink/5",
+                            class: "group flex h-12 w-full items-center gap-[18px] rounded-[14px] px-2 text-left text-sm font-medium transition-colors hover:bg-ink/5",
                             onclick: {
                                 let work = Work::new("", &title);
                                 let running = runs(&work);
@@ -492,7 +499,7 @@ fn Launcher() -> Element {
                 li {
                     button {
                         r#type: "button",
-                        class: "group flex h-11 w-full items-center gap-3 rounded-xl px-2 text-left text-sm font-medium text-soft transition-colors hover:bg-ink/5 hover:text-ink",
+                        class: "group flex h-12 w-full items-center gap-[18px] rounded-[14px] px-2 text-left text-sm font-medium text-soft transition-colors hover:bg-ink/5 hover:text-ink",
                         onclick: move |_| store::open_panel(Panel::Pick(Pick::Start)),
                         span { class: "{START} border-dashed border-ink/25",
                             Icon { shape: icons::PLUS, class: "size-4" }
@@ -529,10 +536,10 @@ fn OpenRow(
     let selected = Selected { key, what: Pop::Ticket(ticket.id.clone()), side: PopSide::Right };
     let id = ticket.id.clone();
     rsx! {
-        li { class: "group relative", class: "{super::hue(&ticket.id)}",
+        li { class: "rise group relative", class: "{super::hue(&ticket.id)}",
             button {
                 r#type: "button",
-                class: "grid w-full grid-cols-[46px_minmax(0,1fr)_auto] gap-x-2 rounded-xl px-2 py-2 text-left transition-colors",
+                class: "grid w-full grid-cols-[48px_minmax(0,1fr)_auto] gap-x-2.5 rounded-[14px] px-2 py-2.5 text-left transition-colors",
                 class: if open { "bg-ink/7" } else { "hover:bg-ink/5" },
                 style: if open { "anchor-name: --pop" },
                 onclick: move |event| {
@@ -542,7 +549,7 @@ fn OpenRow(
                 // Hier liegt der Knopf, der die Uhr startet.
                 span { class: "row-span-2" }
                 span { class: "col-span-2 truncate text-sm leading-5 font-medium", "{ticket.title}" }
-                span { class: "mt-0.5 flex min-w-0 items-center gap-2 text-[13px] leading-5 whitespace-nowrap text-soft",
+                span { class: "mt-1 flex min-w-0 items-center gap-2.5 text-[13px] leading-5 whitespace-nowrap text-soft",
                     super::parts::TicketId { id: ticket.id.clone() }
                     Priority { value: ticket.priority.clone() }
                     if running {
@@ -553,7 +560,7 @@ fn OpenRow(
                 }
                 if spent > 0 {
                     span {
-                        class: "mt-0.5 text-[13px] leading-5 text-soft tabular-nums",
+                        class: "mt-1 text-[13px] leading-5 text-soft tabular-nums",
                         // Macht dem kleinen Knopf Platz, der beim Überfahren an dieser Stelle erscheint.
                         class: if goal || addable { "transition-opacity group-hover:opacity-0 group-has-[:focus-visible]:opacity-0" },
                         title: "Bisher gestoppt",
@@ -574,7 +581,7 @@ fn OpenRow(
                     r#type: "button",
                     aria_label: if goal { "{id} erledigt" } else { "{id} als Ziel für heute" },
                     title: if goal { "Erledigt" } else { "Ziel für heute" },
-                    class: "absolute right-2 bottom-1.5 grid size-6 place-items-center rounded-full border-[1.5px] border-ink/30 bg-card opacity-0 transition group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 hover:border-accent hover:bg-accent hover:text-white focus-visible:opacity-100 active:scale-90",
+                    class: "absolute right-2 bottom-2 grid size-6 scale-60 place-items-center rounded-full border-[1.5px] border-ink/30 bg-card opacity-0 springy group-hover:scale-100 group-hover:opacity-100 group-has-[:focus-visible]:scale-100 group-has-[:focus-visible]:opacity-100 hover:border-accent hover:bg-accent hover:text-white focus-visible:scale-100 focus-visible:opacity-100 active:scale-90",
                     onclick: move |_| if goal { store::complete(&id) } else { store::add_goal(&id) },
                     Icon { shape: if goal { icons::CHECK } else { icons::PLUS }, class: "size-3.5", stroke: 2.8 }
                 }
@@ -592,13 +599,13 @@ fn Folded(title: &'static str, ids: Vec<String>) -> Element {
     }
     let title_of = |id: &str| state.tickets.iter().find(|ticket| ticket.id == id).map(|ticket| ticket.title.clone()).unwrap_or_default();
     rsx! {
-        details { class: "group/fold mt-4",
+        details { class: "group/fold mt-6",
             summary { class: "flex list-none items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-medium text-soft hover:text-ink",
                 Icon { shape: icons::CHEVRON_RIGHT, class: "size-4 transition-transform group-open/fold:rotate-90" }
                 "{title}"
                 span { class: "ml-auto text-[13px] tabular-nums", "{ids.len()}" }
             }
-            ul {
+            ul { class: "space-y-1",
                 for id in ids {
                     li { key: "{id}", class: "flex items-center gap-2 rounded-xl py-1 pr-1 pl-7 text-sm text-soft",
                         span { class: "min-w-0 flex-1 truncate", "{id} {title_of(&id)}" }

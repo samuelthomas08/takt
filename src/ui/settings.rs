@@ -56,24 +56,24 @@ pub fn SettingsDialog(tab: Tab) -> Element {
     };
 
     rsx! {
-        div { class: "fixed inset-0 z-40 bg-black/35 backdrop-blur-[2px]", onclick: move |_| store::close_panel() }
+        div { class: "dim fixed inset-0 z-40 bg-black/35 backdrop-blur-[2px]", onclick: move |_| store::close_panel() }
         div {
             role: "dialog",
             aria_modal: "true",
             aria_label: "Einstellungen",
             tabindex: "-1",
-            class: "pop-in fixed inset-0 z-50 m-auto flex h-[min(620px,calc(100vh-48px))] w-[min(820px,calc(100vw-48px))] overflow-hidden rounded-3xl border border-line bg-card shadow-[0_32px_80px_-20px_rgb(0_0_0/0.45)] outline-none",
+            class: "pop-in fixed inset-0 z-50 m-auto flex h-[min(680px,calc(100vh-48px))] w-[min(880px,calc(100vw-48px))] overflow-hidden rounded-3xl border border-line bg-card shadow-[0_32px_80px_-20px_rgb(0_0_0/0.45)] outline-none",
             onmounted: move |event| async move {
                 let _ = event.set_focus(true).await;
             },
-            nav { class: "flex w-[196px] shrink-0 flex-col gap-1 bg-side p-4", aria_label: "Bereiche",
-                h2 { class: "px-3 pt-1 pb-4 text-lg font-semibold tracking-[-0.01em]", "Einstellungen" }
+            nav { class: "flex w-[212px] shrink-0 flex-col gap-1.5 bg-side p-5", aria_label: "Bereiche",
+                h2 { class: "px-3 pt-1 pb-5 text-lg font-semibold tracking-[-0.01em]", "Einstellungen" }
                 for (this, name, icon) in TABS {
                     button {
                         key: "{name}",
                         r#type: "button",
                         aria_current: if tab() == this { "true" } else { "false" },
-                        class: "flex h-9 items-center gap-2.5 rounded-[10px] px-3 text-sm font-medium transition-colors",
+                        class: "flex h-10 items-center gap-3 rounded-[10px] px-3 text-sm font-medium transition-colors",
                         class: if tab() == this { "bg-ink/8 text-ink" } else { "text-soft hover:text-ink" },
                         onclick: move |_| tab.set(this),
                         Icon { shape: icon, class: "size-[18px]", stroke: 1.9 }
@@ -90,7 +90,7 @@ pub fn SettingsDialog(tab: Tab) -> Element {
                     onclick: move |_| store::close_panel(),
                     Icon { shape: icons::X, class: "size-[18px]" }
                 }
-                div { class: "min-h-0 flex-1 space-y-7 overflow-y-auto p-7 pr-14",
+                div { class: "min-h-0 flex-1 space-y-10 overflow-y-auto p-9 pr-16",
                     match tab() {
                         Tab::Time => rsx! {
                             TimeTab { draft }
@@ -106,7 +106,7 @@ pub fn SettingsDialog(tab: Tab) -> Element {
                         },
                     }
                 }
-                footer { class: "flex items-center gap-2 border-t border-line px-7 py-4",
+                footer { class: "flex items-center gap-2 border-t border-line px-9 py-5",
                     p { class: "mr-auto text-sm text-signal-ink", role: "alert", "{error}" }
                     Button { variant: Variant::Ghost, onclick: move |_| store::close_panel(), "Abbrechen" }
                     Button {
@@ -131,9 +131,9 @@ fn Group(title: &'static str, #[props(default)] hint: &'static str, children: El
         section {
             h3 { class: "text-[15px] font-semibold", "{title}" }
             if !hint.is_empty() {
-                p { class: "mt-0.5 max-w-[58ch] text-sm text-pretty text-soft", "{hint}" }
+                p { class: "mt-1 max-w-[58ch] text-sm text-pretty text-soft", "{hint}" }
             }
-            div { class: "mt-3", {children} }
+            div { class: "mt-4", {children} }
         }
     }
 }
@@ -215,7 +215,7 @@ fn TimeTab(draft: Signal<Settings>) -> Element {
         Group { title: "Feste Zeiten", hint: "Pause, Daily oder Jour fixe. Diese Zeiten zählen nicht zur Arbeitszeit.",
             ul { class: "space-y-3",
                 for fixed in settings.fixed.iter().cloned() {
-                    li { key: "{fixed.id}", class: "rounded-2xl border border-line p-3",
+                    li { key: "{fixed.id}", class: "rounded-2xl border border-line p-4",
                         div { class: "flex items-center gap-2",
                             input {
                                 aria_label: "Name",

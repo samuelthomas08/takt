@@ -33,7 +33,7 @@ const goalRows = () => c.text('aside section[aria-label="Ziele"] li');
 const goals = async () => (await goalRows()).map((row) => row.match(/[A-Z]+-\d+/)?.[0] ?? row);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** Der Kalender in Zahlen: wie viele Stundenlinien er zeigt und wie hoch eine Stunde ist. */
-const sheet = () => c.ev(`(() => { const lines = [...document.querySelectorAll('[data-hour]')].map((line) => parseFloat(line.style.top)); return { hours: lines.length, hour: lines.length > 1 ? lines[1] - lines[0] : 0, width: innerWidth }; })()`);
+const sheet = () => c.ev(`(() => { const box = document.querySelector('[data-sheet]').getBoundingClientRect(); const lines = [...document.querySelectorAll('[data-hour]')].map((line) => line.getBoundingClientRect().top).filter((top) => top >= box.top && top <= box.bottom); return { hours: lines.length, hour: lines.length > 1 ? lines[1] - lines[0] : 0, width: innerWidth }; })()`);
 /** Tippt auf etwas in der linken Spalte, auch wenn es dort erst nach dem Rollen zu sehen ist. */
 const reach = async (selector, text) => {
   const hit = text === undefined ? 'true' : `e.textContent.includes(${JSON.stringify(text)})`;
@@ -126,10 +126,19 @@ try {
   check('Verkleinern zeigt Stunden davor und danach', wider && wider.hour < plain.hour, JSON.stringify([plain, await sheet()]));
   await c.key('0', { ctrl: true });
   await until(async () => (await sheet()).hours === plain.hours);
-  const middle = await c.at('[data-hour]');
-  await c.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 900, y: middle.y + 200, deltaX: 0, deltaY: -100, modifiers: 2 });
+  const noon = () => c.ev(`document.querySelector('[data-hour="720"]').getBoundingClientRect().top`);
+  // Erst messen, wenn das Blatt nach dem Zurückstellen zur Ruhe gekommen ist.
+  await sleep(500);
+  const spot = await noon();
+  // Schreibt mit, welche Höhen der Tag unterwegs hat.
+  await c.ev(`(() => { window.__heights = new Set(); const note = () => { window.__heights?.add(document.querySelector('[data-sheet]').offsetHeight); if (window.__heights) requestAnimationFrame(note); }; note(); })()`);
+  await c.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 900, y: spot, deltaX: 0, deltaY: -100, modifiers: 2 });
   const wheeled = await until(async () => { const now = await sheet(); return now.hour > plain.hour * 1.1 && now; });
   check('Strg und Mausrad zoomen den Kalender, nicht die Seite', wheeled && wheeled.width === plain.width, JSON.stringify([plain, await sheet()]));
+  await sleep(500);
+  const heights = await c.ev('(() => { const seen = [...window.__heights]; window.__heights = null; return seen; })()');
+  check('Der Kalender gleitet dabei, statt zu springen', heights.length >= 4, JSON.stringify(heights));
+  check('Was unter der Maus liegt, bleibt dort', Math.abs((await noon()) - spot) < 2, `${spot} → ${await noon()}`);
   await c.key('0', { ctrl: true });
   await until(async () => Math.abs((await sheet()).hour - plain.hour) < 0.1);
 

@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use chrono::NaiveDate;
-use dioxus::html::geometry::{PixelsVector2D, WheelDelta};
+use dioxus::html::geometry::PixelsVector2D;
 use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
 use takt_core::time::{ceil_to, clock, duration, floor_to, moment_of, round_to, short_duration};
@@ -22,13 +22,13 @@ const STEP: Minute = 5;
 /// Abstand über der ersten Stunde, damit deren Beschriftung Platz hat
 const TOP: f64 = 12.0;
 const BOTTOM: f64 = 16.0;
-const MIN_SCALE: f64 = 1.2;
+const MIN_SCALE: f64 = 1.1;
 /// Kleiner wird eine Minute nie gezeichnet, auch wenn der ganze Tag dann nicht ins Fenster passt.
 const LEAST_SCALE: f64 = 0.4;
 const DAY: Minute = 24 * 60;
 /// Links stehen die Uhrzeiten, rechts bleibt ein Rand: so viel vom Blatt gehört nicht den Tagen.
-const LEFT: f64 = 80.0;
-const RIGHT: f64 = 24.0;
+const LEFT: f64 = 92.0;
+const RIGHT: f64 = 28.0;
 
 /// Welche Stunden das Blatt zeigt und wie hoch eine Minute ist
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,6 +68,8 @@ impl Scale {
         ((room / f64::from(DAY)).max(LEAST_SCALE) / usual).min(1.0)
     }
 
+    /// Wo eine Minute auf dem Blatt liegt. Gezeichnet wird das im Stylesheet mit derselben Rechnung (`.at`), damit
+    /// sich beim Zoomen alles in einem bewegt.
     fn y(self, minute: Minute) -> f64 {
         TOP + f64::from(minute - self.start) * self.px
     }
@@ -138,47 +140,23 @@ fn Sheet(
             }
         });
     }));
-    // Beim Zoomen bleibt stehen, worauf die Maus zeigt, sonst die Mitte des Fensters. Dafür merkt sich das Blatt,
-    // wie es vor dem Zoomen aussah.
-    let trail = use_hook(|| Rc::new(Cell::new((scale, zoom))));
-    let (from, was) = trail.replace((scale, zoom));
-    let zoomed = was != zoom;
-    let step = use_hook(|| Rc::new(Cell::new(None::<(Scale, Scale)>)));
-    let aim = use_hook(|| Rc::new(Cell::new(None::<f64>)));
-    if zoomed {
-        step.set(Some((from, scale)));
-    }
-    use_effect(use_reactive((&zoom,), {
-        let aim = aim.clone();
-        move |_| {
-            let (step, aim, frame) = (step.take(), aim.take(), frame.peek().clone());
-            let (Some((from, to)), Some(frame)) = (step, frame) else { return };
-            spawn(async move {
-                let (Ok(rect), Ok(rolled)) = (frame.get_client_rect().await, frame.get_scroll_offset().await) else { return };
-                let at = aim.map_or(rect.size.height / 2.0, |y| y - rect.origin.y);
-                let top = TOP + (from.minute_at(rolled.y + at) - f64::from(to.start)) * to.px - at;
-                let _ = frame.scroll(PixelsVector2D::new(0.0, top.max(0.0)), ScrollBehavior::Instant).await;
-            });
-        }
-    }));
-    let hours = (scale.start..=scale.end).step_by(60);
+    // Nur beim Zoomen gleitet das Blatt. Ändert es sich aus einem anderen Grund, etwa weil das Fenster größer wird,
+    // steht es sofort richtig. Dabei stehen bleibt, worauf die Maus zeigt, darum kümmert sich `page.js`.
+    let trail = use_hook(|| Rc::new(Cell::new((scale, zoom, false))));
+    let (from, was, glides) = trail.get();
+    let glides = if was != zoom { true } else { glides && from == scale };
+    trail.set((scale, zoom, glides));
     rsx! {
         div {
-            class: "min-h-0 flex-1 overflow-y-auto",
+            // Der Platz für den Rollbalken bleibt immer frei, sonst rückt beim Hineinzoomen alles zur Seite.
+            class: "min-h-0 flex-1 overflow-y-auto [overflow-anchor:none] [scrollbar-gutter:stable]",
             onmounted: move |event| frame.set(Some(event.data())),
-            // Strg und Mausrad zoomen, auch die Zweifingergeste auf dem Touchpad kommt so an.
+            // Strg und Mausrad zoomen, auch die Zweifingergeste auf dem Touchpad kommt so an. `page.js` fasst die
+            // Drehungen zusammen und reicht sie in Punkten weiter.
             onwheel: move |event| {
-                if !event.modifiers().ctrl() {
-                    return;
+                if event.modifiers().ctrl() {
+                    store::zoom_by((-event.delta().strip_units().y * 0.0018).exp());
                 }
-                event.prevent_default();
-                let turned = match event.delta() {
-                    WheelDelta::Pixels(by) => by.y,
-                    WheelDelta::Lines(by) => by.y * 33.0,
-                    WheelDelta::Pages(by) => by.y * 300.0,
-                };
-                aim.set(Some(event.client_coordinates().y));
-                store::zoom_by((-turned.clamp(-150.0, 150.0) * 0.0018).exp());
             },
             onresize: move |event| {
                 if let Ok(size) = event.get_content_box_size()
@@ -189,27 +167,28 @@ fn Sheet(
             },
             if ready {
                 div {
-                    class: "relative flex",
-                    // Beim Zoomen springen die Blöcke mit den Stundenlinien, statt ihnen nachzugleiten.
-                    class: if zoomed { "zoomed" },
-                    style: "height: {scale.y(scale.end) + BOTTOM}px",
+                    class: "sheet relative flex overflow-clip",
+                    class: if glides { "glides" },
+                    "data-sheet": "true",
+                    style: "--top: {TOP}px; --bottom: {BOTTOM}px; --start: {scale.start}; --end: {scale.end}; --room: {scale.len(scale.end - scale.start)}",
                     onmounted: move |event| sheet.set(Some(event.data())),
-                    for hour in hours {
-                        div { key: "{hour}", "data-hour": "{hour}", class: "pointer-events-none absolute right-6 left-0 flex items-center", style: "top: {scale.y(hour)}px; height: 0",
+                    // Immer alle Stunden: Was über das Blatt hinausragt, ist abgeschnitten und gleitet beim Zoomen herein.
+                    for hour in (0..=DAY).step_by(60) {
+                        div { key: "{hour}", "data-hour": "{hour}", class: "at pointer-events-none absolute right-7 left-0 flex h-0 items-center", style: "--from: {hour}",
                             span {
-                                class: "w-[68px] shrink-0 pl-8 text-[13px] text-soft tabular-nums transition-opacity",
+                                class: "w-[76px] shrink-0 pl-10 text-[13px] text-soft tabular-nums transition-opacity",
                                 // Die Marke für „jetzt“ verdeckt sonst die Uhrzeit der Stunde.
                                 class: if now.is_some_and(|now| scale.len((now - hour).abs()) < 18.0) { "opacity-0" },
                                 "{clock(hour)}"
                             }
-                            span { class: "ml-3 h-px flex-1 bg-line" }
+                            span { class: "ml-4 h-px flex-1 bg-line" }
                         }
                     }
                     {children}
                     if let Some(now) = now {
                         span {
-                            class: "pointer-events-none absolute left-[22px] z-10 rounded-md bg-signal px-1.5 text-[13px] leading-5 font-semibold text-white tabular-nums",
-                            style: "top: {scale.y(now) - 10.0}px",
+                            class: "at pointer-events-none absolute left-[32px] z-10 -mt-2.5 rounded-md bg-signal px-1.5 text-[13px] leading-5 font-semibold text-white tabular-nums",
+                            style: "--from: {now}",
                             "{clock(now)}"
                         }
                     }
@@ -221,12 +200,12 @@ fn Sheet(
 
 /// Feste Zeit wie die Pause, schraffiert hinter den Blöcken
 #[component]
-fn Fixed(title: String, top: f64, height: f64, week: bool) -> Element {
+fn Fixed(title: String, span: Interval, week: bool) -> Element {
     rsx! {
         div {
-            class: "hatch absolute flex items-center overflow-hidden rounded-lg px-3 text-[13px] text-soft",
-            class: if week { "inset-x-1" } else { "inset-x-0" },
-            style: "top: {top + 1.0}px; height: {height - 2.0}px",
+            class: "hatch at tall absolute flex items-center overflow-hidden rounded-lg px-3 text-[13px] text-soft",
+            class: if week { "inset-x-1.5" } else { "inset-x-0" },
+            style: "--from: {span.start}; --len: {span.len()}",
             // liegt über der Linie für „jetzt“
             span { class: "relative z-[11] truncate rounded bg-bg px-1.5 leading-[18px]", "{title}" }
         }
@@ -425,14 +404,14 @@ pub fn Record(dates: Vec<NaiveDate>, week: bool) -> Element {
 
     rsx! {
         Sheet { scale, zoom, height, sheet, now: shows_today.then_some(now.minute), shows: "gemacht {dates.first():?} {week}",
-            div { class: "grid flex-1 pr-6 pl-20", style: "grid-template-columns: repeat({dates.len()}, minmax(0, 1fr))",
+            div { class: "grid flex-1 pr-7 pl-[92px]", style: "grid-template-columns: repeat({dates.len()}, minmax(0, 1fr))",
                 for date in dates.iter().copied() {
-                    div { key: "{date}", class: "relative", class: if week { "border-l border-line px-1" },
+                    div { key: "{date}", class: "relative", class: if week { "border-l border-line px-1.5" },
                         if is_workday(date, settings) {
                             // Nur Hintergrund: Gestoppt wird auch in der Pause.
                             div { class: "pointer-events-none",
                                 for slot in fixed_slots(date, settings) {
-                                    Fixed { key: "{slot.id}{slot.start}", title: slot.title.clone(), top: scale.y(slot.start), height: scale.len(slot.end - slot.start), week }
+                                    Fixed { key: "{slot.id}{slot.start}", title: slot.title.clone(), span: Interval::new(slot.start, slot.end), week }
                                 }
                             }
                         }
@@ -440,9 +419,9 @@ pub fn Record(dates: Vec<NaiveDate>, week: bool) -> Element {
                         for gap in gaps_of(date) {
                             div {
                                 key: "{gap.start}",
-                                class: "absolute inset-x-0 cursor-crosshair",
+                                class: "at tall absolute inset-x-0 cursor-crosshair",
                                 "data-gap": "{date}",
-                                style: "top: {scale.y(gap.start)}px; height: {scale.len(gap.len())}px; touch-action: none",
+                                style: "--from: {gap.start}; --len: {gap.len()}; --seam: 0px; touch-action: none",
                                 onpointerdown: move |event| grab.call((event, Kind::Draw, None, date)),
                             }
                         }
@@ -462,11 +441,11 @@ pub fn Record(dates: Vec<NaiveDate>, week: bool) -> Element {
                         }
                         if let Some((_, (_, span))) = dragged.filter(|(hold, to)| hold.kind == Kind::Move && to.0 == date) {
                             div {
-                                class: "pointer-events-none absolute z-20 overflow-hidden rounded-xl border-2 border-accent bg-tint px-3 py-1 text-sm font-medium",
-                                class: if week { "inset-x-1" } else { "inset-x-0" },
+                                class: "at tall pointer-events-none absolute z-20 overflow-hidden rounded-xl border-2 border-accent bg-tint px-3 py-1 text-sm font-medium",
+                                class: if week { "inset-x-1.5" } else { "inset-x-0" },
                                 class: "{moving_hue}",
                                 "data-ghost": "{date}",
-                                style: "top: {scale.y(span.start) + 1.0}px; height: {(scale.len(span.len()) - 2.0).max(28.0)}px",
+                                style: "--from: {span.start}; --len: {span.len()}; --least: 28px",
                                 p { class: "truncate leading-5", class: if !week { "flex gap-2.5" },
                                     span { class: "mr-1.5 text-accent-ink tabular-nums", "{clock(span.start)}" }
                                     "{moving_title}"
@@ -475,10 +454,10 @@ pub fn Record(dates: Vec<NaiveDate>, week: bool) -> Element {
                         }
                         if let Some((_, span)) = draft.filter(|(day, span)| *day == date && !span.is_empty()) {
                             div {
-                                class: "pointer-events-none absolute z-20 overflow-hidden rounded-xl border-2 border-dashed border-accent bg-tint/70 px-3 text-sm font-medium",
-                                class: if week { "inset-x-1" } else { "inset-x-0" },
+                                class: "at tall pointer-events-none absolute z-20 overflow-hidden rounded-xl border-2 border-dashed border-accent bg-tint/70 px-3 text-sm font-medium",
+                                class: if week { "inset-x-1.5" } else { "inset-x-0" },
                                 "data-draft": "{date}",
-                                style: "top: {scale.y(span.start) + 1.0}px; height: {(scale.len(span.len()) - 2.0).max(4.0)}px",
+                                style: "--from: {span.start}; --len: {span.len()}; --least: 4px",
                                 if scale.len(span.len()) >= 26.0 {
                                     p { class: "flex gap-2.5 truncate py-1 leading-5",
                                         span { class: "text-accent-ink tabular-nums", "{clock(span.start)}–{clock(span.end)}" }
@@ -492,14 +471,14 @@ pub fn Record(dates: Vec<NaiveDate>, week: bool) -> Element {
                         // Beim Ziehen an einer Kante oder über freie Zeit steht die Zeit daneben, auch wenn der Block dafür zu klein ist.
                         if let Some((_, (_, span))) = dragged.filter(|(hold, to)| hold.kind != Kind::Move && to.0 == date && !to.1.is_empty()) {
                             div {
-                                class: "pointer-events-none absolute left-2 z-30 rounded-md bg-ink px-1.5 text-[13px] leading-5 font-medium whitespace-nowrap text-bg tabular-nums",
+                                class: "at pointer-events-none absolute left-2 z-30 rounded-md bg-ink px-1.5 text-[13px] leading-5 font-medium whitespace-nowrap text-bg tabular-nums",
                                 "data-times": "true",
-                                style: if scale.y(span.start) >= 30.0 { "top: {scale.y(span.start) - 24.0}px" } else { "top: {scale.y(span.end) + 4.0}px" },
+                                style: if scale.y(span.start) >= 30.0 { "--from: {span.start}; margin-top: -24px" } else { "--from: {span.end}; margin-top: 4px" },
                                 "{clock(span.start)}–{clock(span.end)}, {duration(span.len())}"
                             }
                         }
                         if shows_today && date == now.date {
-                            div { class: "pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded-full bg-signal", style: "top: {scale.y(now.minute) - 1.0}px" }
+                            div { class: "at pointer-events-none absolute inset-x-0 z-10 -mt-px h-0.5 rounded-full bg-signal", style: "--from: {now.minute}" }
                         }
                     }
                 }
@@ -535,8 +514,12 @@ fn Piece(
     let running = block.is_running();
     let free = block.work.ticket.is_empty();
     // Sehr kurze Stücke bleiben als Strich sichtbar.
-    let inner = (scale.len(span.len()) - 2.0).max(3.0);
-    let one_line = inner < 48.0;
+    // Beim Zoomen gilt gleich die Höhe, auf die der Block zugleitet: Die Schrift wechselt nur einmal.
+    // Zwischen längeren Stücken ist die Fuge breiter, bei kurzen zählt jeder Punkt für die Schrift.
+    let tall = scale.len(span.len());
+    let seam = if tall < 30.0 { 1.0 } else { 2.0 };
+    let inner = (tall - 2.0 * seam).max(3.0);
+    let one_line = inner < if week { 48.0 } else { 54.0 };
     let quiet = if running { "text-white/80" } else { "text-soft" };
     let times = format!("{}–{}", clock(span.start), clock(span.end));
     let side = if week { PopSide::Right } else { PopSide::Bottom };
@@ -570,19 +553,19 @@ fn Piece(
     rsx! {
         div {
             "data-entry": "{block.id}",
-            class: "tile group @container absolute z-[12]",
+            class: "tile at tall group @container absolute z-[12]",
             // Ein Strich wäre mit der Maus kaum zu treffen: Seine Fläche zum Klicken reicht etwas darüber hinaus.
             class: if inner < 10.0 { "rounded-sm" } else { "overflow-hidden" },
             class: if (10.0..24.0).contains(&inner) { "rounded-md" },
-            class: if inner >= 24.0 { "rounded-xl" },
-            class: if week { "tile-week inset-x-1" } else { "inset-x-0" },
+            class: if inner >= 24.0 { "rounded-[14px]" },
+            class: if week { "tile-week inset-x-1.5" } else { "inset-x-0" },
             class: if held { "held" },
             class: if faded { "opacity-35" },
             class: "{super::hue(&block.work.ticket)}",
             class: if running { "tile-on bg-accent text-white" },
             class: if !running && free { "tile-free bg-ink/10 hover:bg-ink/14" },
             class: if !running && !free { "bg-tint hover:bg-tint-hover" },
-            style: "top: {scale.y(span.start) + 1.0}px; height: {inner}px; touch-action: none",
+            style: "--from: {span.start}; --len: {span.len()}; --least: 3px; --seam: {seam}px; touch-action: none",
             onpointerdown: {
                 let hold = grab(Kind::Move);
                 move |event: PointerEvent| {
@@ -605,7 +588,7 @@ fn Piece(
                 r#type: "button",
                 aria_label: "{label}",
                 // Kurze Stücke haben keinen Platz für Text.
-                title: if inner < 16.0 { "{label}" },
+                title: if inner < 14.0 { "{label}" },
                 class: "absolute inset-0 rounded-[inherit]",
                 class: if inner < 10.0 { "before:absolute before:inset-x-0 before:-inset-y-1" } else { "focus-visible:outline-offset-[-3px]" },
                 class: if running && inner >= 10.0 { "focus-visible:outline-white" },
@@ -623,16 +606,16 @@ fn Piece(
                 },
             }
 
-            if inner >= 16.0 {
+            if inner >= 14.0 {
                 div {
                     class: "pointer-events-none relative flex h-full gap-2.5",
-                    class: if week { "px-2.5" } else { "px-3" },
-                    class: if one_line { "items-center" } else { "py-2.5" },
-                    div { class: "min-w-0 flex-1", class: if one_line { "flex items-center gap-2.5" },
+                    class: if week { "px-3" } else { "px-4" },
+                    class: if one_line { "items-center" } else if week { "py-2.5" } else { "py-3" },
+                    div { class: "min-w-0 flex-1", class: if one_line { "flex items-center gap-3" },
                         p {
                             class: "font-medium",
                             class: if week && !one_line { "line-clamp-(--lines) break-words hyphens-auto" } else { "truncate" },
-                            class: if week || inner < 24.0 { "text-[13px]" } else { "leading-5" },
+                            class: if week || inner < 24.0 { "text-[13px] leading-5" } else { "leading-5" },
                             style: "--lines: {((inner - 38.0) / 20.0).floor().max(1.0)}",
                             "{block.work.title}"
                         }
@@ -659,7 +642,7 @@ fn Piece(
                     }
                     if !week {
                         div {
-                            class: "flex shrink-0 gap-2.5 text-[13px] leading-5 tabular-nums {quiet}",
+                            class: "flex shrink-0 gap-3.5 text-[13px] leading-5 tabular-nums {quiet}",
                             class: if one_line { "items-center" } else { "items-start" },
                             span { class: if one_line { "hidden @md:inline" }, "{duration(span.len())}" }
                             span { "{times}" }

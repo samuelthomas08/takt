@@ -72,25 +72,28 @@ fn Head(title: String, text: String, figure: (String, String), days: Vec<Day>) -
     let columns = days.len();
     let (amount, caption) = figure;
     rsx! {
-        div { class: "flex items-end justify-between gap-8 px-8 pt-5 pb-4",
-            div { class: "min-w-0",
-                h1 { class: "text-[34px]/[1.1] font-semibold tracking-[-0.03em] text-balance", "{title}" }
-                p { class: "mt-1.5 text-[15px] text-pretty text-soft", "{text}" }
+        div { class: "flex items-end justify-between gap-10 px-10 pt-7 pb-7 max-[1120px]:px-8",
+            // Als Liste mit Schlüssel, damit die Überschrift bei jedem Blättern neu hereinkommt
+            for key in [title.clone()] {
+                div { key: "{key}", class: "title-in min-w-0",
+                    h1 { class: "text-[36px]/[1.1] font-semibold tracking-[-0.03em] text-balance", "{title}" }
+                    p { class: "mt-2.5 text-[15px] text-pretty text-soft", "{text}" }
+                }
             }
             div { class: "shrink-0 text-right",
                 p { class: "text-[22px]/[1.1] font-medium tracking-[-0.02em] tabular-nums", "{amount}" }
-                p { class: "mt-1.5 text-[13px] text-soft", "{caption}" }
+                p { class: "mt-2.5 text-[13px] text-soft", "{caption}" }
             }
         }
         if columns > 0 {
-            div { class: "grid border-b border-line pr-6 pl-20", style: "grid-template-columns: repeat({columns}, minmax(0, 1fr))",
+            div { class: "grid border-b border-line pr-10 pl-[92px]", style: "grid-template-columns: repeat({columns}, minmax(0, 1fr))",
                 for day in days {
                     button {
                         key: "{day.date}",
                         r#type: "button",
                         // Gemachtes gibt es nicht für Tage, die noch kommen.
                         disabled: day.date > today,
-                        class: "rounded-t-xl px-2.5 pt-1.5 pb-2.5 text-left transition-colors enabled:hover:bg-ink/4",
+                        class: "rounded-t-xl px-3 pt-2 pb-4 text-left transition-colors enabled:hover:bg-ink/4",
                         onclick: move |_| show_day(day.date),
                         span { class: "block truncate text-[15px] font-semibold", class: if day.date == today { "text-accent-ink" },
                             if day.date == today {
@@ -99,10 +102,10 @@ fn Head(title: String, text: String, figure: (String, String), days: Vec<Day>) -
                                 "{weekday_short(day.date)}, {short_date(day.date)}"
                             }
                         }
-                        span { class: "mt-1.5 flex items-center gap-2 text-[13px] text-soft tabular-nums",
+                        span { class: "mt-2 flex items-center gap-2.5 text-[13px] text-soft tabular-nums",
                             span { class: "h-1 min-w-4 flex-1 overflow-hidden rounded-full bg-ink/10",
                                 span {
-                                    class: "block h-full rounded-full bg-accent",
+                                    class: "grow-in block h-full rounded-full bg-accent transition-[width] duration-600 ease-out",
                                     style: "width: {f64::from(day.minutes) / f64::from(day.capacity.max(1)) * 100.0:.2}%",
                                 }
                             }

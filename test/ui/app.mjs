@@ -40,7 +40,8 @@ export async function launch({ now = '', profile = 'lauf', fresh = true, port = 
     child.kill();
     await sleep(400);
   };
-  for (let tries = 0; tries < 60; tries++) {
+  // Meist reichen zwei Sekunden. Auf einem ausgelasteten Rechner kann es auch eine Minute dauern.
+  for (let tries = 0; tries < 360; tries++) {
     await sleep(250);
     if (child.exitCode !== null) throw new Error(`Takt hat sich sofort beendet (Code ${child.exitCode}).`);
     try {

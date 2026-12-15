@@ -135,10 +135,13 @@ pub fn IconButton(
     #[props(default)] keys: &'static str,
     #[props(into, default)] class: String,
     #[props(default)] spin: bool,
+    /// Wie sich das Zeichen bewegt, wenn die Maus darüber ist, zum Beispiel `group-hover/icon:rotate-90`
+    #[props(default)]
+    motion: &'static str,
     #[props(default)] disabled: bool,
     #[props(default)] onclick: EventHandler<MouseEvent>,
 ) -> Element {
-    let base = format!("tip-host {BUTTON} size-9 text-soft hover:bg-ink/6 hover:text-ink");
+    let base = format!("tip-host group/icon {BUTTON} size-9 text-soft hover:bg-ink/6 hover:text-ink");
     rsx! {
         button {
             r#type: "button",
@@ -146,7 +149,7 @@ pub fn IconButton(
             class: merge(&base, &class),
             disabled,
             onclick: move |event| onclick.call(event),
-            Icon { shape: icon, class: if spin { "size-[18px] animate-spin" } else { "size-[18px]" }, stroke: 1.9 }
+            Icon { shape: icon, class: if spin { "size-[18px] animate-spin".to_string() } else { format!("size-[18px] springy {motion}") }, stroke: 1.9 }
             Tip { label: label.clone(), keys }
         }
     }
@@ -190,12 +193,13 @@ pub fn Switch(checked: bool, label: &'static str, onchange: EventHandler<bool>) 
             role: "switch",
             aria_checked: if checked { "true" } else { "false" },
             aria_label: label,
-            class: "relative h-6 w-10 shrink-0 rounded-full transition-colors",
+            class: "group/switch relative h-6 w-10 shrink-0 rounded-full transition-colors duration-200",
             class: if checked { "bg-accent" } else { "bg-ink/18" },
             onclick: move |_| onchange.call(!checked),
             span {
-                class: "block size-5 rounded-full bg-white shadow-sm transition-transform",
-                class: if checked { "translate-x-[18px]" } else { "translate-x-0.5" },
+                // Unter dem Finger wird der Knopf breiter, dann rutscht er hinüber.
+                class: "block h-5 w-5 rounded-full bg-white shadow-sm springy group-active/switch:w-6",
+                class: if checked { "translate-x-[18px] group-active/switch:translate-x-[14px]" } else { "translate-x-0.5" },
             }
         }
     }

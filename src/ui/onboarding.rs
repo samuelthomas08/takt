@@ -27,7 +27,7 @@ pub fn Onboarding() -> Element {
 
     rsx! {
         main { class: "grid h-full grid-cols-[minmax(0,1fr)_minmax(0,1fr)]",
-            div { class: "drag absolute inset-x-0 top-0 h-13" }
+            div { class: "drag absolute inset-x-0 top-0 h-15" }
             section { class: "flex flex-col justify-center overflow-y-auto px-[clamp(32px,5vw,80px)] py-16",
                 Mark { class: "size-12" }
                 h1 { class: "mt-7 max-w-[13ch] text-[42px]/[1.06] font-semibold tracking-[-0.03em] text-balance", "Dein Tag mit YouTrack" }

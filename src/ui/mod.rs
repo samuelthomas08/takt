@@ -204,8 +204,8 @@ fn Page(inert: bool) -> Element {
     let zoom = ZOOM();
     rsx! {
         div { class: "flex h-full", inert: if inert { "true" },
-            aside { class: "flex w-[352px] shrink-0 flex-col bg-side max-[1120px]:w-[300px]",
-                div { class: "drag flex h-13 shrink-0 items-center gap-2.5 pr-4 pl-6",
+            aside { class: "flex w-[384px] shrink-0 flex-col bg-side max-[1120px]:w-[300px]",
+                div { class: "drag flex h-15 shrink-0 items-center gap-2.5 pr-5 pl-7 max-[1120px]:pl-6",
                     Mark { class: "size-[22px] shrink-0" }
                     if system::test_folder().is_some() {
                         // Ein Lauf mit eigenem Ordner und gestellter Uhr soll niemand für die echte App halten.
@@ -214,25 +214,26 @@ fn Page(inert: bool) -> Element {
                         span { class: "text-[15px] font-semibold tracking-[-0.01em]", "Takt" }
                     }
                 }
-                div { class: "min-h-0 flex-1 overflow-y-auto px-4 pb-6", done::Side {} }
+                div { class: "min-h-0 flex-1 overflow-y-auto px-5 pt-1 pb-10 max-[1120px]:px-4", done::Side {} }
             }
             main { class: "flex min-w-0 flex-1 flex-col",
-                header { class: "drag beside-controls flex h-13 shrink-0 items-center gap-1 pl-8",
+                header { class: "drag beside-controls flex h-15 shrink-0 items-center gap-1 pl-10 max-[1120px]:pl-8",
                     Segmented { label: "Ansicht", options: vec![(Span::Day, "Tag"), (Span::Week, "Woche")], value: view.span, onchange: set_span }
-                    div { class: "ml-2 flex items-center",
-                        IconButton { icon: icons::CHEVRON_LEFT, label: "Zurück", keys: "←", disabled: shown.back.is_none(), onclick: move |_| shown.back.into_iter().for_each(go) }
+                    div { class: "ml-4 flex items-center max-[1120px]:ml-2",
+                        IconButton { icon: icons::CHEVRON_LEFT, motion: "group-hover/icon:-translate-x-0.5", label: "Zurück", keys: "←", disabled: shown.back.is_none(), onclick: move |_| shown.back.into_iter().for_each(go) }
                         Button { variant: Variant::Ghost, class: if shown.is_start { "px-2.5 text-soft" } else { "px-2.5" }, onclick: move |_| go(None), "Heute" }
-                        IconButton { icon: icons::CHEVRON_RIGHT, label: "Weiter", keys: "→", disabled: shown.forward.is_none(), onclick: move |_| shown.forward.into_iter().for_each(go) }
+                        IconButton { icon: icons::CHEVRON_RIGHT, motion: "group-hover/icon:translate-x-0.5", label: "Weiter", keys: "→", disabled: shown.forward.is_none(), onclick: move |_| shown.forward.into_iter().for_each(go) }
                     }
-                    div { class: "ml-2 flex items-center",
-                        IconButton { icon: icons::MINUS, label: "Verkleinern", keys: "Strg −", disabled: zoom <= ZOOM_FLOOR() + 0.001, onclick: move |_| store::zoom_by(1.0 / ZOOM_STEP) }
-                        IconButton { icon: icons::PLUS, label: "Vergrößern", keys: "Strg +", disabled: zoom >= ZOOM_MAX, onclick: move |_| store::zoom_by(ZOOM_STEP) }
+                    // Im schmalen Fenster reicht der Platz nicht, dort bleiben Mausrad und Tasten.
+                    div { class: "ml-4 flex items-center max-[1120px]:hidden",
+                        IconButton { icon: icons::MINUS, motion: "group-hover/icon:scale-x-75", label: "Verkleinern", keys: "Strg −", disabled: zoom <= ZOOM_FLOOR() + 0.001, onclick: move |_| store::zoom_by(1.0 / ZOOM_STEP) }
+                        IconButton { icon: icons::PLUS, motion: "group-hover/icon:rotate-90", label: "Vergrößern", keys: "Strg +", disabled: zoom >= ZOOM_MAX, onclick: move |_| store::zoom_by(ZOOM_STEP) }
                     }
                     span { class: "flex-1" }
                     UpdateHint {}
                     SyncStatus {}
-                    IconButton { icon: icons::SEARCH, label: "Suchen", keys: "Strg K", onclick: move |_| store::open_panel(Panel::Search) }
-                    IconButton { icon: icons::SETTINGS, label: "Einstellungen", keys: "Strg ,", onclick: move |_| store::open_panel(Panel::Settings(Tab::Time)) }
+                    IconButton { icon: icons::SEARCH, motion: "group-hover/icon:scale-112 group-hover/icon:-rotate-8", label: "Suchen", keys: "Strg K", onclick: move |_| store::open_panel(Panel::Search) }
+                    IconButton { icon: icons::SETTINGS, motion: "group-hover/icon:rotate-180", label: "Einstellungen", keys: "Strg ,", onclick: move |_| store::open_panel(Panel::Settings(Tab::Time)) }
                 }
                 Banner {}
                 head::DoneHead { dates: shown.dates.clone() }
@@ -281,7 +282,7 @@ fn SyncStatus() -> Element {
         if let Some(ago) = ago {
             span { class: "truncate px-1 text-[13px] text-soft tabular-nums", "{ago}" }
         }
-        IconButton { icon: icons::REFRESH, label: "Jetzt aktualisieren", keys: "Strg R", onclick: move |_| store::scan() }
+        IconButton { icon: icons::REFRESH, motion: "group-hover/icon:rotate-180", label: "Jetzt aktualisieren", keys: "Strg R", onclick: move |_| store::scan() }
     }
 }
 
@@ -305,7 +306,7 @@ fn Banner() -> Element {
     };
     let busy = sync.busy;
     rsx! {
-        div { role: "alert", class: "mx-6 mt-2 ml-8 flex items-center gap-2 rounded-2xl bg-signal-tint py-2 pr-2 pl-4 text-sm",
+        div { role: "alert", class: "title-in mx-10 mt-3 flex items-center gap-2 rounded-2xl bg-signal-tint py-2.5 pr-2.5 pl-5 text-sm",
             Icon { shape: icons::TRIANGLE_ALERT, class: "mr-1 size-[18px] shrink-0 text-signal-ink" }
             span { class: "min-w-0 flex-1 text-pretty", title: "{detail}", "{text}" }
             if key {

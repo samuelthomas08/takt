@@ -2,6 +2,15 @@
 
 Der Abschnitt einer Fassung ist zugleich der Text ihres Release auf GitHub und steht in Takt unter Einstellungen → Updates.
 
+## 2.4.0
+
+- **Mehr Luft.** Uhr, Ziele, Listen, Kalender, Ticketfenster, Suche und Einstellungen haben größere Abstände. Einträge im Kalender stehen weiter auseinander.
+- **Kleine Bewegungen.** Ein erreichtes Ziel zeichnet seinen Haken, Zeilen und Einträge kommen nacheinander herein, Balken wachsen auf ihre Länge, und Knöpfe antworten auf die Maus. Wer in Windows Animationen ausgeschaltet hat, sieht davon nichts.
+- Im schmalen Fenster verdecken die Fensterknöpfe die Einstellungen nicht mehr. Die Knöpfe zum Zoomen fallen dort weg, Mausrad und Tasten bleiben.
+- **Der Zoom gleitet.** Linien, Blöcke und die Marke für „jetzt“ bewegen sich beim Zoomen gemeinsam auf ihre neue Höhe, statt zu springen. Was unter der Maus liegt, bleibt dabei stehen, und neue Stunden gleiten von oben und unten herein.
+- Schnelles Drehen am Mausrad und die Zweifingergeste stocken nicht mehr. Auch das normale Rollen im Kalender wartet nicht mehr auf die App.
+- Beim Hineinzoomen rückt der Kalender nicht mehr zur Seite, um dem Rollbalken Platz zu machen.
+
 ## 2.3.0
 
 - **Der Kalender lässt sich zoomen.** Strg und Mausrad, Strg+Plus und Strg+Minus oder die beiden Knöpfe oben machen die Stunden höher oder niedriger. Herausgezoomt zeigt der Kalender auch die Stunden vor und nach der Arbeitszeit, bis hin zum ganzen Tag. Strg+0 stellt zurück.
