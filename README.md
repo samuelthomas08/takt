@@ -20,7 +20,7 @@
 - **Nachtragen und ändern mit der Maus.** Blöcke ziehen, verlängern, umhängen. Jede Änderung nimmt Strg+Z zurück.
 - **Ziele für den Tag.** Takt schlägt jeden Tag bis zu fünf Tickets vor, nach Priorität, Alter und Umfang. Du nimmst welche dazu oder streichst sie. Eine Uhrzeit hat kein Ziel.
 - **Pause heißt Pause.** Beginnt eine feste Zeit wie die Mittagspause, hält die Uhr von selbst an.
-- **Termine aus deinen Kalendern.** Ein Kalenderabo (`webcal://…`) bringt deine Termine in den Kalender, auch für die nächsten Wochen. Beginnt einer, hält die Uhr an.
+- **Termine aus deinen Kalendern.** Ein Kalenderabo (`webcal://…`) oder eine Kalenderdatei (`.ics`) bringt deine Termine in den Kalender, auch für die nächsten Wochen. Beginnt einer, hält die Uhr an.
 - **Kleine Anzeige am Bildschirm.** Ist das Fenster zu, zeigt eine schwebende Pille die laufende Zeit in der Farbe des Projekts.
 - **Eine Farbe je Projekt**, hell oder dunkel, wie Windows oder nach deiner Wahl.
 - **Liest nur.** Takt ändert in YouTrack nichts. Gestoppte Zeiten bleiben auf deinem PC, der API-Schlüssel liegt in der Anmeldeinformationsverwaltung von Windows.
@@ -79,11 +79,13 @@ Jede Änderung lässt sich mit Strg+Z zurücknehmen.
 
 Unter Einstellungen → Kalender lassen sich beliebig viele Kalender abonnieren. Gebraucht wird die Adresse zum Abonnieren, sie beginnt mit `webcal://` oder `https://`. Dein Kalenderprogramm zeigt sie beim Freigeben oder Veröffentlichen, oft als „iCal“ oder „ICS“.
 
+Gibt es nur eine einzelne Datei (`.ics`), liest „Kalenderdatei auswählen“ sie ein. Takt hebt eine Kopie auf, das Original kann danach weg. Anders als ein Abo ändert sich so ein Kalender nicht von selbst: Für neue Termine nimmt der Knopf neben seinem Namen eine neue Datei an und ersetzt damit die alte.
+
 - **Im Kalender** ist ein Termin eine Karte mit Rand. Feste Zeiten sind schraffiert, gestoppte Zeit ist gefüllt. Gleichzeitige Termine stehen nebeneinander.
-- **Kommende Tage:** Mit einem Abo lässt sich bis zu ein Jahr vorausblättern. Oben steht, wie viel Arbeitszeit neben den Terminen frei bleibt.
+- **Kommende Tage:** Mit einem Kalender lässt sich bis zu ein Jahr vorausblättern. Oben steht, wie viel Arbeitszeit neben den Terminen frei bleibt.
 - **Die Uhr** hält an, wenn ein Termin beginnt. „Rückgängig“ lässt sie durchlaufen. Arbeit ohne Ticket läuft weiter: Wer „Daily“ stoppt, meint das Daily. Der Schalter „Uhr bei Terminen anhalten“ stellt das ab.
 - **Nicht dabei** sind ganztägige Einträge, abgesagte Termine und solche, die im Kalender als „frei“ stehen. Termine außerhalb der Arbeitszeit erscheinen, wenn du herauszoomst.
-- **Gelesen** werden die Kalender beim Start und so oft wie das Board, von Hand mit Strg+R. Ohne Netz bleiben die Termine vom letzten Mal. Geändert wird in ihnen nichts.
+- **Gelesen** werden die Abos beim Start und so oft wie das Board, von Hand mit Strg+R. Ohne Netz bleiben die Termine vom letzten Mal. Geändert wird in ihnen nichts.
 
 Die Adresse eines privaten Kalenders ist wie ein Schlüssel: Wer sie kennt, kann ihn lesen. Takt schickt sie nur an den Rechner, auf dem der Kalender liegt, lädt `webcal://` immer verschlüsselt und zeigt in den Einstellungen nur den Namen dieses Rechners.
 
@@ -152,7 +154,8 @@ Unter `%APPDATA%\Takt`:
 | --- | --- |
 | `times.json` | Gestoppte Zeiten, ein Eintrag je Zeile. `times.sicherung.json` ist der letzte lesbare Stand davor |
 | `state.json` | Einstellungen samt Farben der Projekte, zuletzt gelesene Tickets, Ziele der letzten 90 Tage, als erledigt markierte Tickets |
-| `calendars.json` | Kalenderabos mit ihren Adressen und den zuletzt gelesenen Terminen |
+| `calendars.json` | Kalenderabos mit ihren Adressen, eingelesene Dateien und die zuletzt gelesenen Termine |
+| `kalender-….ics` | Kopie einer eingelesenen Kalenderdatei. „Entfernen“ löscht auch sie |
 | `window.json` | Lage des Fensters |
 | `badge.json` | Platz der kleinen Anzeige am Bildschirm |
 
@@ -194,6 +197,7 @@ Klassennamen müssen im Quelltext ausgeschrieben sein. Zusammengesetzte Namen fi
 | `TAKT_DATA` | Eigener Datenordner statt `%APPDATA%\Takt`. Die Marke oben links heißt dann „Testlauf“ |
 | `TAKT_NOW` | Gestellte Uhr, zum Beispiel `2026-12-10T10:07:00`. Sie läuft von dort weiter |
 | `TAKT_HIDDEN` | `1` hält das Fenster unsichtbar |
+| `TAKT_FILE` | Kalenderdatei, die „Kalenderdatei auswählen“ nimmt, ohne nach einer zu fragen |
 | `TAKT_SETUP` | Ordner, in dem Einrichten und Entfernen alles anlegen: Programm, Startmenü, Desktop. Windows erfährt nichts davon |
 | `TAKT_UPDATE` | Adresse, unter der die Update-Suche statt GitHub fragt. Ohne sie sucht das Entwicklerprogramm nie |
 
@@ -209,7 +213,7 @@ Ein Schlüssel steht nur in einem Fall in einer Datei: in einem Testlauf gegen e
 - `assets/` enthält Stylesheet, Schrift, Symbol und `page.js`, das einzige JavaScript: Es reicht Tasten und Mausbewegungen weiter, die die Oberfläche sonst nicht erreichen.
 - `vendor/` enthält `WebView2Loader.dll` und drei kleine angepasste Pakete, mit denen der Bau ohne Visual Studio gelingt. Die Gründe stehen in den Dateien selbst.
 
-**Veröffentlichen:** Fassung in `Cargo.toml` hochzählen, den Abschnitt in `CHANGELOG.md` schreiben, dann ein Tag wie `v2.5.1` hochladen. `.github/workflows/release.yml` baut daraus Setup und ZIP-Datei und legt das Release an. Erst damit finden ältere Fassungen das Update.
+**Veröffentlichen:** Fassung in `Cargo.toml` hochzählen, den Abschnitt in `CHANGELOG.md` schreiben, dann ein Tag wie `v2.6.0` hochladen. `.github/workflows/release.yml` baut daraus Setup und ZIP-Datei und legt das Release an. Erst damit finden ältere Fassungen das Update.
 
 ## Lizenz
 

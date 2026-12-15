@@ -279,7 +279,7 @@ try {
   await sleep(300);
   const last = c.logs;
   await app.stop();
-  app = await launch({ now: '2026-12-10T14:00:20', fresh: false });
+  app = await launch({ now: '2026-12-10T14:00:20', fresh: false, env: { TAKT_FILE: path.join(app.data, 'auswahl.ics') } });
   c = app.page;
   await until(noticed);
   await runOn();
@@ -291,7 +291,9 @@ try {
   const windows = (value) => c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
   const ground = () => c.ev('getComputedStyle(document.querySelector("[role=dialog]") ?? document.body).backgroundColor');
   const look = async (name) => {
-    await c.tap('[role=dialog] [aria-label="Hell oder dunkel"] button', name);
+    const choice = '[role=dialog] [aria-label="Hell oder dunkel"] button';
+    await until(async () => (await c.text(choice)).includes(name));
+    await c.tap(choice, name);
     await sleep(400);
   };
   await windows('dark');
@@ -307,6 +309,28 @@ try {
   check('Nach der Wahl gibt es nichts mehr zu speichern', await c.ev('[...document.querySelectorAll("[role=dialog] footer button")].find((b) => b.textContent.trim() === "Speichern").disabled'));
   await look('Wie Windows');
   check('„Wie Windows“ folgt wieder Windows', await until(async () => (await ground()) === 'rgb(255, 255, 255)'), await ground());
+  // Eine einzelne Kalenderdatei: einlesen, ablösen, entfernen.
+  await c.tap('[role=dialog] nav button', 'Kalender');
+  const picked = path.join(app.data, 'auswahl.ics');
+  const pick = async (text, button = '[role=dialog] button', label = 'Kalenderdatei auswählen') => {
+    fs.writeFileSync(picked, text, 'latin1');
+    await until(async () => (await c.text(button)).some((own) => own.includes(label)));
+    await c.tap(button, label);
+  };
+  const single = (hour, title) => `BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20261210T${hour}0000\r\nDURATION:PT30M\r\nSUMMARY:${title}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+  const rows = () => c.ev('[...document.querySelectorAll("[data-calendar]")].map((e) => e.dataset.calendar)');
+  const copies = () => fs.readdirSync(app.data).filter((name) => /^kalender-.*\.ics$/.test(name));
+  await pick('Das ist kein Kalender');
+  check('Eine falsche Datei wird abgelehnt', await until(async () => (await one('[role=dialog] [role=alert]')).includes('keine Kalenderdatei')), await one('[role=dialog]'));
+  await pick(single('15', 'Prüfung'));
+  check('Die Kalenderdatei steht in den Einstellungen', await until(async () => same(await rows(), ['Team', 'auswahl'])), JSON.stringify(await rows()));
+  check('Ihr Termin steht im Kalender', await until(async () => (await meetings()).includes('2026-12-10 Prüfung, 15:00–15:30')), JSON.stringify(await meetings()));
+  await pick(single('15', 'Prüfung'));
+  check('Dieselbe Datei kommt nicht doppelt', await until(async () => (await one('[role=dialog] [role=alert]')).includes('kennt Takt schon')) && (await rows()).length === 2, JSON.stringify(await rows()));
+  await pick(single('16', 'Abnahme'), '[aria-label="Neue Datei für auswahl"]', '');
+  check('Eine neue Datei löst die alte ab', await until(async () => (await meetings()).includes('2026-12-10 Abnahme, 16:00–16:30')) && !(await meetings()).some((text) => text.includes('Prüfung')) && copies().length === 1, JSON.stringify(await meetings()));
+  fs.rmSync(picked);
+  await c.tap('[role=dialog] nav button', 'Aussehen');
   await look('Hell');
   await until(() => fs.readFileSync(file, 'utf8').includes('"theme":"light"'));
   last.push(...c.logs);
@@ -314,6 +338,16 @@ try {
   app = await launch({ now: '2026-12-10T14:02:00', fresh: false });
   c = app.page;
   await windows('dark');
+  await until(async () => (await meetings()).length === 2);
+  check('Die Termine aus der Datei sind noch da, auch ohne das Original', (await meetings()).includes('2026-12-10 Abnahme, 16:00–16:30'), JSON.stringify(await meetings()));
+  await c.key(',', { ctrl: true });
+  await until(async () => (await c.text('[role=dialog] nav button')).includes('Kalender'));
+  await c.tap('[role=dialog] nav button', 'Kalender');
+  await until(async () => (await rows()).length === 2);
+  await c.ev('document.querySelector(\'[aria-label="auswahl entfernen"]\').click()');
+  await until(async () => (await c.text('[role=dialog] button')).includes('Ja, entfernen'));
+  await c.tap('[role=dialog] button', 'Ja, entfernen');
+  check('Entfernen löscht auch die Kopie der Datei', await until(async () => same(await rows(), ['Team']) && copies().length === 0), JSON.stringify(copies()));
   check('Nach dem Neustart ist Takt immer noch hell', await until(async () => (await ground()) === 'rgb(255, 255, 255)'), await ground());
   c.logs.push(...last);
 

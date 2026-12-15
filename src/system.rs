@@ -61,6 +61,19 @@ pub fn webview_folder() -> PathBuf {
     }
 }
 
+/// Lässt eine Kalenderdatei auswählen. Zum Testen nennt `TAKT_FILE` sie, dann öffnet sich kein Fenster.
+pub async fn pick_calendar_file() -> Option<PathBuf> {
+    if let Some(path) = test_setting("TAKT_FILE") {
+        return Some(path.into());
+    }
+    let dialog = rfd::AsyncFileDialog::new()
+        .set_title("Kalenderdatei auswählen")
+        .add_filter("Kalender (*.ics)", &["ics", "ical", "ifb", "vcs"])
+        .add_filter("Alle Dateien", &["*"])
+        .set_parent(&*dioxus::desktop::window().window);
+    Some(dialog.pick_file().await?.path().to_path_buf())
+}
+
 /// Die Wahl aus den Einstellungen
 static THEME: Mutex<Theme> = Mutex::new(Theme::System);
 

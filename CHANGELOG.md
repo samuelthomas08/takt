@@ -2,6 +2,10 @@
 
 Der Abschnitt einer Fassung ist zugleich der Text ihres Release auf GitHub und steht in Takt unter Einstellungen → Updates.
 
+## 2.6.0
+
+- **Kalenderdateien einlesen.** Wer kein Abo hat, sondern nur eine einzelne Datei (`.ics`), wählt sie unter Einstellungen → Kalender aus. Die Termine stehen dann genauso im Kalender wie aus einem Abo. Eine neuere Datei löst die alte ab.
+
 ## 2.5.1
 
 - **Hell oder dunkel selbst wählen.** Unter Einstellungen → Aussehen stehen „Wie Windows“, „Hell“ und „Dunkel“. Die Wahl gilt sofort, auch für die kleine Anzeige am Bildschirm.

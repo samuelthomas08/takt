@@ -305,7 +305,7 @@ fn TimeTab(draft: Signal<Settings>) -> Element {
     }
 }
 
-/// Kalenderabos. Aufnehmen und Entfernen gilt sofort, denn jedes Abo wird dabei gleich gelesen.
+/// Kalenderabos und Kalenderdateien. Aufnehmen und Entfernen gilt sofort, denn jeder Kalender wird dabei gleich gelesen.
 #[component]
 fn CalendarsTab(draft: Signal<Settings>) -> Element {
     let demo = SYNC.read().mode == Mode::Demo;
@@ -319,93 +319,116 @@ fn CalendarsTab(draft: Signal<Settings>) -> Element {
         }
     });
     rsx! {
-        Group { title: "Kalenderabos", hint: "Takt zeigt die Termine im Kalender, auch an den Tagen, die noch kommen. Ganztägige Einträge und Termine, die als „frei“ gelten, lässt es weg. In deinen Kalendern ändert Takt nichts.",
-            if demo {
-                p { class: "text-sm text-pretty text-soft", "Du siehst gerade Beispieltermine. Verbinde Takt mit deinem Board, dann kannst du hier eigene Kalender abonnieren." }
-            } else {
-                ul { class: "space-y-3 not-empty:mb-4",
-                    for calendar in calendars.iter().cloned() {
-                        li { key: "{calendar.id}", class: "rounded-2xl border border-line py-3 pr-3 pl-4", "data-calendar": "{calendar.name}",
-                            div { class: "flex items-center gap-3",
-                                Icon { shape: icons::CALENDAR_DAYS, class: "size-[18px] shrink-0 text-soft", stroke: 1.9 }
-                                div { class: "min-w-0 flex-1",
-                                    p { class: "truncate text-sm font-medium", "{calendar.name}" }
-                                    // Die ganze Adresse steht hier nicht: Wer sie kennt, kann den Kalender lesen.
-                                    p { class: "truncate text-[13px] text-soft tabular-nums",
-                                        "{calendar::host(&calendar.address)}, {upcoming(&calendar, today)}"
-                                        if let Some(minutes) = calendar.last_read.map(|at| (system::now().timestamp_millis() - at) / 60_000) {
-                                            ", gelesen {ago_label(minutes)}"
+            Group { title: "Deine Kalender", hint: "Takt zeigt die Termine im Kalender, auch an den Tagen, die noch kommen. Ganztägige Einträge und Termine, die als „frei“ gelten, lässt es weg. In deinen Kalendern ändert Takt nichts.",
+                if demo {
+                    p { class: "text-sm text-pretty text-soft", "Du siehst gerade Beispieltermine. Verbinde Takt mit deinem Board, dann kannst du hier eigene Kalender aufnehmen." }
+                } else {
+                    ul { class: "space-y-3 not-empty:mb-4",
+                        for calendar in calendars.iter().cloned() {
+                            li { key: "{calendar.id}", class: "rounded-2xl border border-line py-3 pr-3 pl-4", "data-calendar": "{calendar.name}",
+                                div { class: "flex items-center gap-3",
+                                    Icon { shape: icons::CALENDAR_DAYS, class: "size-[18px] shrink-0 text-soft", stroke: 1.9 }
+                                    div { class: "min-w-0 flex-1",
+                                        p { class: "truncate text-sm font-medium", "{calendar.name}" }
+                                        // Die ganze Adresse steht hier nicht: Wer sie kennt, kann den Kalender lesen.
+                                        p { class: "truncate text-[13px] text-soft tabular-nums",
+                                            if calendar.file.is_empty() {
+    "{calendar::host(&calendar.address)}"
+    } else {
+    "{calendar.file}"
+    }
+    ", {upcoming(&calendar, today)}"
+                                            if let Some(minutes) = calendar.last_read.map(|at| (system::now().timestamp_millis() - at) / 60_000) {
+                                                ", gelesen {ago_label(minutes)}"
+                                            }
+                                        }
+                                    }
+                                    if !calendar.file.is_empty() {
+                                        button {
+                                            r#type: "button",
+                                            aria_label: "Neue Datei für {calendar.name}",
+                                            title: "Durch eine neue Datei ersetzen",
+                                            class: "grid size-9 shrink-0 place-items-center rounded-lg text-soft hover:bg-ink/6 hover:text-ink",
+                                            onclick: {
+                                                let id = calendar.id.clone();
+                                                move |_| store::import_calendar(Some(id.clone()))
+                                            },
+                                            Icon { shape: icons::FILE_UP, class: "size-[18px]", stroke: 1.9 }
+                                        }
+                                    }
+                                    if asking() == calendar.id {
+                                        Button {
+                                            variant: Variant::Ghost,
+                                            class: "text-signal-ink",
+                                            onclick: {
+                                                let id = calendar.id.clone();
+                                                move |_| store::unsubscribe(&id)
+                                            },
+                                            "Ja, entfernen"
+                                        }
+                                    } else {
+                                        button {
+                                            r#type: "button",
+                                            aria_label: "{calendar.name} entfernen",
+                                            class: "grid size-9 shrink-0 place-items-center rounded-lg text-soft hover:bg-signal-tint hover:text-signal-ink",
+                                            onclick: {
+                                                let id = calendar.id.clone();
+                                                move |_| asking.set(id.clone())
+                                            },
+                                            Icon { shape: icons::TRASH, class: "size-[18px]", stroke: 1.9 }
                                         }
                                     }
                                 }
-                                if asking() == calendar.id {
-                                    Button {
-                                        variant: Variant::Ghost,
-                                        class: "text-signal-ink",
-                                        onclick: {
-                                            let id = calendar.id.clone();
-                                            move |_| store::unsubscribe(&id)
-                                        },
-                                        "Ja, entfernen"
-                                    }
-                                } else {
-                                    button {
-                                        r#type: "button",
-                                        aria_label: "{calendar.name} entfernen",
-                                        class: "grid size-9 shrink-0 place-items-center rounded-lg text-soft hover:bg-signal-tint hover:text-signal-ink",
-                                        onclick: {
-                                            let id = calendar.id.clone();
-                                            move |_| asking.set(id.clone())
-                                        },
-                                        Icon { shape: icons::TRASH, class: "size-[18px]", stroke: 1.9 }
-                                    }
+                                if !calendar.problem.is_empty() {
+                                    p { role: "alert", class: "mt-2 pr-1 text-[13px] text-pretty text-signal-ink", "{calendar.problem} Du siehst die Termine vom letzten Mal." }
                                 }
                             }
-                            if !calendar.problem.is_empty() {
-                                p { role: "alert", class: "mt-2 pr-1 text-[13px] text-pretty text-signal-ink", "{calendar.problem} Du siehst die Termine vom letzten Mal." }
+                        }
+                    }
+                    div { class: "flex gap-2",
+                        input {
+                            aria_label: "Adresse des Kalenders",
+                            class: merge(INPUT, "min-w-0 flex-1"),
+                            autocomplete: "off",
+                            spellcheck: "false",
+                            placeholder: "webcal://example.com/kalender.ics",
+                            value: "{subscribing.address}",
+                            oninput: move |event| SUBSCRIBING.write().address = event.value(),
+                            onkeydown: move |event| {
+                                if event.key() == Key::Enter {
+                                    store::subscribe();
+                                }
+                            },
+                        }
+                        Button { disabled: subscribing.busy || subscribing.address.trim().is_empty(), onclick: move |_| store::subscribe(),
+                            if subscribing.busy {
+                                Icon { shape: icons::LOADER, class: "size-4 animate-spin" }
+                                "Wird gelesen"
+                            } else {
+                                Icon { shape: icons::PLUS, class: "size-4" }
+                                "Abonnieren"
                             }
                         }
                     }
-                }
-                div { class: "flex gap-2",
-                    input {
-                        aria_label: "Adresse des Kalenders",
-                        class: merge(INPUT, "min-w-0 flex-1"),
-                        autocomplete: "off",
-                        spellcheck: "false",
-                        placeholder: "webcal://example.com/kalender.ics",
-                        value: "{subscribing.address}",
-                        oninput: move |event| SUBSCRIBING.write().address = event.value(),
-                        onkeydown: move |event| {
-                            if event.key() == Key::Enter {
-                                store::subscribe();
-                            }
-                        },
+                    p { class: "mt-2.5 max-w-[58ch] text-[13px] text-pretty text-soft", "Die Adresse steht in deinem Kalenderprogramm beim Freigeben oder Veröffentlichen, oft als „iCal“ oder „ICS“." }
+                    Button { class: "mt-5", disabled: subscribing.busy, onclick: move |_| store::import_calendar(None),
+                        Icon { shape: icons::FILE_UP, class: "size-4" }
+                        "Kalenderdatei auswählen"
                     }
-                    Button { disabled: subscribing.busy || subscribing.address.trim().is_empty(), onclick: move |_| store::subscribe(),
-                        if subscribing.busy {
-                            Icon { shape: icons::LOADER, class: "size-4 animate-spin" }
-                            "Wird gelesen"
-                        } else {
-                            Icon { shape: icons::PLUS, class: "size-4" }
-                            "Abonnieren"
-                        }
+                    p { class: "mt-2.5 max-w-[58ch] text-[13px] text-pretty text-soft", "Hast du nur eine Datei (.ics), geht auch die. Takt hebt eine Kopie auf. Neue Termine kommen dann erst mit einer neuen Datei dazu." }
+                    if !subscribing.problem.is_empty() {
+                        p { role: "alert", class: "mt-3 text-sm text-pretty text-signal-ink", "{subscribing.problem}" }
                     }
                 }
-                if !subscribing.problem.is_empty() {
-                    p { role: "alert", class: "mt-2 text-sm text-pretty text-signal-ink", "{subscribing.problem}" }
-                }
-                p { class: "mt-2.5 max-w-[58ch] text-[13px] text-pretty text-soft", "Die Adresse steht in deinem Kalenderprogramm beim Freigeben oder Veröffentlichen, oft als „iCal“ oder „ICS“." }
             }
-        }
 
-        Group { title: "Wenn ein Termin beginnt", hint: "Takt hält die Uhr des laufenden Tickets an. Danach machst du selbst weiter, mit P oder dem Knopf in der Karte.",
-            label { class: "flex items-center justify-between gap-4",
-                span { class: "text-sm", "Uhr bei Terminen anhalten" }
-                Switch { label: "Uhr bei Terminen anhalten", checked: draft.read().pause_at_events, onchange: move |on| draft.write().pause_at_events = on }
+            Group { title: "Wenn ein Termin beginnt", hint: "Takt hält die Uhr des laufenden Tickets an. Danach machst du selbst weiter, mit P oder dem Knopf in der Karte.",
+                label { class: "flex items-center justify-between gap-4",
+                    span { class: "text-sm", "Uhr bei Terminen anhalten" }
+                    Switch { label: "Uhr bei Terminen anhalten", checked: draft.read().pause_at_events, onchange: move |on| draft.write().pause_at_events = on }
+                }
             }
         }
-    }
 }
 
 fn upcoming(calendar: &calendar::Calendar, today: chrono::NaiveDate) -> String {

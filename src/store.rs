@@ -2,6 +2,7 @@
 //! Was man selbst ändert, lässt sich zurücknehmen.
 
 use std::cell::{Cell, RefCell};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -612,29 +613,40 @@ fn save_calendars() {
     }
 }
 
-async fn fetch(address: String) -> Result<Feed, Problem> {
+/// Liest ein Abo, oder rechnet die Termine aus der aufgehobenen Datei neu aus: Serien laufen jeden Tag weiter.
+async fn fetch(calendar: Calendar) -> Result<Feed, Problem> {
     let today = moment().date;
-    let work = tokio::task::spawn_blocking(move || calendar::fetch(&address, today));
+    let work = tokio::task::spawn_blocking(move || {
+        if calendar.file.is_empty() {
+            return calendar::fetch(&calendar.address, today);
+        }
+        let lost = || Problem::new(ProblemKind::Other, "Die eingelesene Datei ist nicht mehr da. Wähle sie noch einmal aus.");
+        files::load_calendar_copy(&calendar.id).and_then(|text| calendar::read_around(&text, today)).ok_or_else(lost)
+    });
     work.await.unwrap_or_else(|_| Err(Problem::new(ProblemKind::Other, "Das Lesen wurde abgebrochen.")))
 }
 
-/// Liest alle Abos neu. Klappt es bei einem nicht, bleiben seine Termine vom letzten Mal.
+/// Liest alle Kalender neu. Klappt es bei einem nicht, bleiben seine Termine vom letzten Mal.
 pub fn read_calendars() {
     if SYNC.peek().mode != Mode::Live || CALENDARS.peek().is_empty() || READING_CALENDARS.replace(true) {
         return;
     }
     LAST_CALENDARS.set(Some(system::now()));
-    let list: Vec<_> = CALENDARS.peek().iter().map(|calendar| (calendar.id.clone(), calendar.address.clone())).collect();
+    let list: Vec<_> = CALENDARS.peek().iter().map(|calendar| Calendar { events: Vec::new(), ..calendar.clone() }).collect();
     spawn_forever(async move {
-        for (id, address) in list {
-            let result = fetch(address).await;
+        for calendar in list {
+            let id = calendar.id.clone();
+            let result = fetch(calendar).await;
             // Inzwischen kann das Abo entfernt sein.
             let Some(at) = CALENDARS.peek().iter().position(|calendar| calendar.id == id) else { continue };
             let mut calendar = CALENDARS.peek()[at].clone();
             match result {
                 Ok(feed) => {
                     calendar.events = feed.events;
-                    calendar.last_read = Some(system::now().timestamp_millis());
+                    // Eine Datei wird nicht neuer, auch wenn Takt sie neu durchrechnet.
+                    if calendar.file.is_empty() {
+                        calendar.last_read = Some(system::now().timestamp_millis());
+                    }
                     calendar.problem.clear();
                 }
                 Err(problem) => {
@@ -668,7 +680,7 @@ pub fn subscribe() {
     };
     *SUBSCRIBING.write() = Subscribing { address: typed, busy: true, problem: String::new() };
     spawn_forever(async move {
-        match fetch(address.clone()).await {
+        match fetch(Calendar { address: address.clone(), ..Calendar::default() }).await {
             Ok(feed) => {
                 let now = system::now().timestamp_millis();
                 let name = feed.name.clone();
@@ -678,7 +690,7 @@ pub fn subscribe() {
                     address,
                     events: feed.events,
                     last_read: Some(now),
-                    problem: String::new(),
+                    ..Calendar::default()
                 });
                 save_calendars();
                 *SUBSCRIBING.write() = Subscribing::default();
@@ -693,7 +705,64 @@ pub fn subscribe() {
     });
 }
 
+/// Was in einer Kalenderdatei steht: ihr Name, ihr Text und die Termine daraus
+fn open_calendar(path: &Path, today: NaiveDate) -> Result<(String, String, Feed), String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let unreadable = |_| format!("„{name}“ lässt sich nicht öffnen.");
+    if std::fs::metadata(path).map_err(unreadable)?.len() > calendar::MAX_BODY {
+        return Err(format!("„{name}“ ist zu groß für eine Kalenderdatei."));
+    }
+    let text = calendar::decode(&std::fs::read(path).map_err(unreadable)?);
+    let mut feed = calendar::read_around(&text, today)
+        .ok_or_else(|| format!("„{name}“ ist keine Kalenderdatei. Gebraucht wird eine mit der Endung „.ics“."))?;
+    if feed.name.is_empty() {
+        feed.name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    }
+    Ok((name, text, feed))
+}
+
+/// Liest eine Kalenderdatei ein, die man auswählt. `replace` nennt den Kalender, dessen Stand sie ablöst.
+pub fn import_calendar(replace: Option<String>) {
+    if SUBSCRIBING.peek().busy || SYNC.peek().mode != Mode::Live {
+        return;
+    }
+    SUBSCRIBING.write().problem.clear();
+    spawn_forever(async move {
+        let Some(path) = system::pick_calendar_file().await else { return };
+        let today = moment().date;
+        let work = tokio::task::spawn_blocking(move || open_calendar(&path, today)).await;
+        let added = work.unwrap_or_else(|_| Err("Das Lesen wurde abgebrochen.".into())).and_then(|read| keep_calendar(read, replace));
+        match added {
+            Ok(text) => toast(text, false),
+            Err(problem) => SUBSCRIBING.write().problem = problem,
+        }
+    });
+}
+
+fn keep_calendar((file, text, feed): (String, String, Feed), replace: Option<String>) -> Result<String, String> {
+    let known = |calendar: &Calendar| !calendar.file.is_empty() && files::load_calendar_copy(&calendar.id).as_deref() == Some(&text);
+    if CALENDARS.peek().iter().any(known) {
+        return Err(format!("Den Inhalt von „{file}“ kennt Takt schon."));
+    }
+    let now = system::now().timestamp_millis();
+    // Inzwischen kann der Kalender entfernt sein, dann kommt die Datei als neuer dazu.
+    let at = replace.and_then(|id| CALENDARS.peek().iter().position(|calendar| calendar.id == id));
+    let id = at.map_or_else(|| format!("kalender-{now}"), |at| CALENDARS.peek()[at].id.clone());
+    files::save_calendar_copy(&id, &text).map_err(|_| format!("„{file}“ ließ sich nicht speichern."))?;
+    let name = feed.name.clone();
+    let calendar = Calendar { id, name: feed.name, file, events: feed.events, last_read: Some(now), ..Calendar::default() };
+    match at {
+        Some(at) => CALENDARS.write()[at] = calendar,
+        None => CALENDARS.write().push(calendar),
+    }
+    save_calendars();
+    Ok(format!("Kalender „{name}“ eingelesen"))
+}
+
 pub fn unsubscribe(id: &str) {
+    if CALENDARS.peek().iter().any(|calendar| calendar.id == id && !calendar.file.is_empty()) {
+        files::remove_calendar_copy(id);
+    }
     CALENDARS.write().retain(|calendar| calendar.id != id);
     save_calendars();
 }

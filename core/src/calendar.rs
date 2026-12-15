@@ -1,4 +1,4 @@
-//! Kalenderabos: lädt eine Kalenderdatei (iCalendar, RFC 5545) und macht daraus die Termine der nächsten Zeit.
+//! Kalender: lädt ein Abo oder liest eine Kalenderdatei (iCalendar, RFC 5545) und macht daraus die Termine der nächsten Zeit.
 //! Serien werden ausgerechnet, samt Ausnahmen, verschobenen Terminen und Zeitzonen. Es wird nur gelesen.
 
 use std::collections::HashMap;
@@ -17,7 +17,7 @@ use crate::youtrack::{Problem, ProblemKind, config, connection_problem};
 /// So viele Tage zurück und voraus merkt sich Takt die Termine eines Abos.
 const BACK: i64 = 90;
 pub const AHEAD: i64 = 366;
-const MAX_BODY: u64 = 32 * 1024 * 1024;
+pub const MAX_BODY: u64 = 32 * 1024 * 1024;
 const DAY_END: Minute = 24 * 60;
 
 /// Ein Termin an einem Tag. Was über Mitternacht geht, steht an jedem der Tage.
@@ -35,13 +35,16 @@ impl Event {
     }
 }
 
-/// Ein abonnierter Kalender mit den Terminen, die zuletzt darin standen
+/// Ein Kalender mit den Terminen, die zuletzt darin standen: entweder ein Abo mit `address` oder aus einer Datei
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Calendar {
     pub id: String,
     pub name: String,
+    /// Leer bei einer Datei
     pub address: String,
+    /// Name der Datei, aus der die Termine kommen. Leer bei einem Abo.
+    pub file: String,
     pub events: Vec<Event>,
     /// Millisekunden seit 1970
     pub last_read: Option<i64>,
@@ -119,6 +122,19 @@ pub fn host(address: &str) -> String {
     address.parse::<Uri>().ok().and_then(|uri| uri.host().map(str::to_string)).unwrap_or_default()
 }
 
+/// Macht aus dem Inhalt einer Datei Text. Ältere Programme schreiben Umlaute noch nicht als UTF-8.
+pub fn decode(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.into(),
+        Err(_) => bytes.iter().map(|byte| char::from(*byte)).collect(),
+    }
+}
+
+/// Die Termine aus dem Text eines Kalenders, soweit Takt sie sich merkt. `None`, wenn es kein Kalender ist.
+pub fn read_around(text: &str, today: NaiveDate) -> Option<Feed> {
+    read(text, add_days(today, -BACK), add_days(today, AHEAD), &Local)
+}
+
 /// Lädt einen Kalender. `address` kommt aus [`address`].
 pub fn fetch(address: &str, today: NaiveDate) -> Result<Feed, Problem> {
     let host = host(address);
@@ -135,7 +151,7 @@ pub fn fetch(address: &str, today: NaiveDate) -> Result<Feed, Problem> {
         });
     }
     let body = response.body_mut().with_config().limit(MAX_BODY).lossy_utf8(true).read_to_string().map_err(offline)?;
-    let mut feed = read(&body, add_days(today, -BACK), add_days(today, AHEAD), &Local).ok_or_else(|| {
+    let mut feed = read_around(&body, today).ok_or_else(|| {
         Problem::new(
             ProblemKind::Other,
             format!(
@@ -719,6 +735,13 @@ mod tests {
         assert_eq!(feed.name, "Team");
         let show = |e: &Event| format!("{} {}-{} {}", e.date.format("%m-%d"), clock(e.start), clock(e.end), e.title);
         feed.events.iter().map(show).collect()
+    }
+
+    #[test]
+    fn files_from_older_programs_keep_their_umlauts() {
+        assert_eq!(decode("Prüfung".as_bytes()), "Prüfung");
+        assert_eq!(decode(b"Pr\xfcfung"), "Prüfung");
+        assert_eq!(read_around("Kein Kalender", date(2026, 12, 10)), None);
     }
 
     fn december(events: &str) -> Vec<String> {

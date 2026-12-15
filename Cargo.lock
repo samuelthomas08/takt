@@ -4073,13 +4073,14 @@ dependencies = [
 
 [[package]]
 name = "takt"
-version = "2.5.1"
+version = "2.6.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
  "dioxus",
  "keyring",
  "mslnk",
+ "rfd",
  "serde",
  "serde_json",
  "takt-core",
@@ -4091,7 +4092,7 @@ dependencies = [
 
 [[package]]
 name = "takt-core"
-version = "2.5.1"
+version = "2.6.0"
 dependencies = [
  "chrono",
  "schannel",
@@ -4103,7 +4104,7 @@ dependencies = [
 
 [[package]]
 name = "takt-setup"
-version = "2.5.1"
+version = "2.6.0"
 dependencies = [
  "miniz_oxide 0.8.9",
  "windows-sys 0.61.2",

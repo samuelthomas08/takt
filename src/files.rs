@@ -162,6 +162,24 @@ pub fn save_calendars(calendars: &[Calendar]) {
     }
 }
 
+/// Der Text einer eingelesenen Kalenderdatei. Takt hebt ihn auf, weil Serien jeden Tag weiterlaufen und die Datei
+/// selbst meist nur im Ordner für Downloads liegt.
+fn calendar_copy(id: &str) -> String {
+    format!("{id}.ics")
+}
+
+pub fn load_calendar_copy(id: &str) -> Option<String> {
+    fs::read_to_string(file(&calendar_copy(id))).ok()
+}
+
+pub fn save_calendar_copy(id: &str, text: &str) -> io::Result<()> {
+    write(&calendar_copy(id), text)
+}
+
+pub fn remove_calendar_copy(id: &str) {
+    let _ = fs::remove_file(file(&calendar_copy(id)));
+}
+
 // ── Fenster ─────────────────────────────────────────────────────────────────
 
 const WINDOW: &str = "window.json";

@@ -3,7 +3,7 @@ members = ["core", "setup"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "2.5.1"
+version = "2.6.0"
 edition = "2024"
 publish = false
 license = "MIT"
@@ -35,6 +35,8 @@ serde_json.workspace = true
 base64 = "0.22"
 dioxus = { version = "0.7.10", default-features = false, features = ["desktop", "document", "hooks", "html", "launch", "macro", "signals"] }
 keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
+# Dieselbe Fassung, die Dioxus mitbringt
+rfd = { version = "0.17.2", default-features = false }
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 webbrowser = "1"
 winreg = "0.56"
